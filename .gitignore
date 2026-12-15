@@ -1,0 +1,30 @@
+# Local user configuration & runtime state (never commit)
+card_mod_manager/config.json
+card_mod_manager/runtime/
+
+# Python / Packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+develop-eggs/
+eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Test & cache artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

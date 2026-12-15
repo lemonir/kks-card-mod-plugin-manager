@@ -1,0 +1,37 @@
+name: Bug Report / 问题反馈
+description: 反馈程序报错、解析异常、界面或安全边界问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么，以及你原本预期的行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 如何触发该问题（例如：导入了什么类型的压缩包、点了哪个按钮）。
+      placeholder: |
+        1. 打开页面 ...
+        2. 拖入 / 选择 ...
+        3. 出现报错 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志 / 终端输出
+      description: 如有终端报错或 `--selftest` 输出，请脱敏后粘贴（注意移除个人路径/用户名）。
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      description: 操作系统、Python 版本、是否使用 pywebview 或 Edge 模式
+      placeholder: Windows 11, Python 3.13, pywebview
+    validations:
+      required: true

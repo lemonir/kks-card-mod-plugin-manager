@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KKS CardModManager</title>
+  <link rel="stylesheet" href="/web/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="主章节导航">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">CMM</div>
+        <div class="brand-meta">
+          <div class="brand-title">CardModManager</div>
+          <div class="brand-sub">ARCHIVE WORKBENCH</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-view="import" type="button">
+          <span class="nav-num">01</span>
+          <span class="nav-ico" data-ico="import"></span>
+          <span class="nav-label">一键导入</span>
+          <kbd class="nav-kbd" aria-hidden="true">1</kbd>
+        </button>
+        <button class="nav-item" data-view="gallery" type="button">
+          <span class="nav-num">02</span>
+          <span class="nav-ico" data-ico="gallery"></span>
+          <span class="nav-label">卡片画廊</span>
+          <kbd class="nav-kbd" aria-hidden="true">2</kbd>
+        </button>
+        <button class="nav-item" data-view="organize" type="button">
+          <span class="nav-num">03</span>
+          <span class="nav-ico" data-ico="organize"></span>
+          <span class="nav-label">整理与去重</span>
+          <kbd class="nav-kbd" aria-hidden="true">3</kbd>
+        </button>
+        <button class="nav-item" data-view="missing" type="button">
+          <span class="nav-num">04</span>
+          <span class="nav-ico" data-ico="missing"></span>
+          <span class="nav-label">缺失 Mod</span>
+          <kbd class="nav-kbd" aria-hidden="true">4</kbd>
+        </button>
+        <button class="nav-item" data-view="convert" type="button">
+          <span class="nav-num">05</span>
+          <span class="nav-ico" data-ico="convert"></span>
+          <span class="nav-label">兼容转换</span>
+          <kbd class="nav-kbd" aria-hidden="true">5</kbd>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="index-pill" id="index-pill" type="button" title="点击增量刷新本地索引">
+          <div class="index-pill-head">
+            <span class="dot-live" id="index-dot"></span>
+            <span>本地索引</span>
+            <span class="sync-badge" data-ico="refresh"></span>
+          </div>
+          <div class="index-stats" id="index-stats">点击同步本地库</div>
+        </button>
+
+        <div class="sidebar-tools">
+          <button class="btn-ghost sidebar-tool-btn" id="btn-open-settings" type="button" title="路径与偏好设置">
+            <span data-ico="settings"></span>
+            <span>设置</span>
+          </button>
+          <button class="btn-ghost sidebar-tool-btn" id="btn-theme" type="button" title="切换暖纸浅色 / 暖炭暗房模式">
+            <span id="theme-ico" data-ico="moon"></span>
+            <span id="theme-label">暗房</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div class="top-progress-rail" aria-hidden="true">
+        <div class="top-progress-fill" id="reading-progress-fill"></div>
+      </div>
+
+      <section class="view-container" id="view-container" tabindex="-1"></section>
+    </main>
+  </div>
+
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="drawer hidden" id="drawer" role="dialog" aria-modal="true" aria-label="档案详情面板" tabindex="-1"></aside>
+
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal-card" id="modal-card" role="dialog" aria-modal="true" tabindex="-1"></div>
+  </div>
+
+  <div class="hud-stack" id="hud-stack">
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+    <div class="global-progress hidden" id="global-progress" role="status" aria-live="polite">
+      <div class="job-list" id="job-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

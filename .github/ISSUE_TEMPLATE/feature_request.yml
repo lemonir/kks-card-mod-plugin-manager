@@ -1,0 +1,31 @@
+name: Feature Request / 功能建议
+description: 提出新功能、插件管理需求或体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 功能模块
+      options:
+        - 一键导入 (Import)
+        - 卡片画廊 (Gallery)
+        - 整理与去重 (Organize / Dedup)
+        - 缺失 Mod 诊断与下载 (Missing Mods)
+        - KK 兼容与转换 (KK Compat / Convert)
+        - BepInEx 插件管理 (Plugin Manager - 规划中)
+        - 界面与交互 (UI / UX)
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 需求背景
+      description: 这个功能想解决什么实际痛点？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你希望的交互方式、安全边界或预期效果。

@@ -1,0 +1,6 @@
+code_review:
+  comment_severity_threshold: MEDIUM
+ignore_patterns:
+  - "card_mod_manager/vendor/**"
+  - "*.png"
+  - "*.jpg"

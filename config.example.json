@@ -1,0 +1,66 @@
+{
+  "paths": {
+    "game_root": "D:\\Games\\Koikatsu Sunshine",
+    "chara_female_dir": "D:\\Games\\Koikatsu Sunshine\\UserData\\chara\\female",
+    "chara_male_dir": "D:\\Games\\Koikatsu Sunshine\\UserData\\chara\\male",
+    "coordinate_dir": "D:\\Games\\Koikatsu Sunshine\\UserData\\coordinate",
+    "scene_dir": "D:\\Games\\Koikatsu Sunshine\\UserData\\studio\\scene",
+    "mods_root": "D:\\Games\\Koikatsu Sunshine\\mods",
+    "mods_import_target": "D:\\Games\\Koikatsu Sunshine\\mods\\MyMods\\chara",
+    "backup_root": "D:\\Games\\KKS_backup"
+  },
+  "authors": {
+    "fallback_dir": "_未分类",
+    "aliases": {
+      "screwthisnoise": "screwthisnoise",
+      "animal42069": "animal42069",
+      "月": "Yue",
+      "yue_": "Yue"
+    },
+    "invalid_values": [
+      "dddddddddd",
+      "ddddddd",
+      "test",
+      "temp"
+    ],
+    "max_author_len": 80
+  },
+  "sources": [
+    {
+      "name": "betterrepack",
+      "type": "apaxy",
+      "base_url": "https://sideload2.betterrepack.com/download/KKEC/",
+      "enabled": true,
+      "max_depth": 3,
+      "max_index_pages": 90,
+      "timeout": 15,
+      "cache_ttl_hours": 24
+    },
+    {
+      "name": "kkarchive",
+      "type": "kkarchive",
+      "index_url": "https://koikatsucards.com/zh-CN/mod_library",
+      "enabled": true,
+      "timeout": 20,
+      "workers": 5,
+      "max_pages": 0,
+      "cache_ttl_hours": 24
+    }
+  ],
+  "download": {
+    "deadline": 120,
+    "timeout": 20,
+    "max_bytes": 209715200,
+    "retries": 1,
+    "workers": 4,
+    "match_policy": "guid"
+  },
+  "safety": {
+    "never_overwrite": true
+  },
+  "ui": {
+    "theme": "light",
+    "include_scenes_in_missing": false,
+    "include_scenes_in_gallery": true
+  }
+}

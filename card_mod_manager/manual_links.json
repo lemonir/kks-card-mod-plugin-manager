@@ -1,0 +1,41 @@
+{
+  "_说明": "人工核实过的下载来源，按角色卡里的 GUID 精确匹配。报告生成时优先展示。label 里注明「官方/免费」的是作者本人渠道；社区论坛链接仅作线索，取用前请自行确认作者授权。",
+  "Az.Chara.TextureNoneOption": [
+    {
+      "label": "Acezen 官方 Patreon 帖（免费，含 mega 下载）",
+      "url": "https://www.patreon.com/AcezenMod/posts/mod-az-chara-v1-104218090"
+    },
+    {
+      "label": "官方 mega 文件夹（Mod Az Chara Texture None Option v1.0.3，免费）",
+      "url": "https://mega.nz/folder/mAMBEAQD#Axk3U_VDqlzRR5thPdzewQ"
+    }
+  ],
+  "deadshark.hyperpigmentation": [
+    {
+      "label": "作者 Patreon 帖（附件即 [deadshark] Hyperpigmentation v1.1.zipmod）",
+      "url": "https://www.patreon.com/deadshark/posts/hyperpigmentatio-99681344"
+    }
+  ],
+  "Numb.Some Sportswear": [
+    {
+      "label": "作者 Numb 的 Patreon（原名 A little bit of a mess / Some Sportswear）",
+      "url": "https://www.patreon.com/Numb788"
+    },
+    {
+      "label": "作者 Numb 的 pixiv（users/971621）",
+      "url": "https://www.pixiv.net/users/971621"
+    }
+  ],
+  "[OoOoO]giHutaoS": [
+    {
+      "label": "作者 OoOoO/Lor 的 pixiv 作品页（mod 合集会列出各头模）",
+      "url": "https://www.pixiv.net/en/artworks/144800491"
+    }
+  ],
+  "fissy.kalinabunny.mod": [
+    {
+      "label": "作者 fissy 的 pixiv（users/56302368）",
+      "url": "https://www.pixiv.net/en/users/56302368"
+    }
+  ]
+}
