@@ -45,3 +45,4 @@ jobs:
             exit 1
           }
           Write-Host "No personal path leaks found."
+          exit 0
