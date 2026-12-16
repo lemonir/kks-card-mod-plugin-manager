@@ -74,16 +74,15 @@ def read_version() -> str:
 
 def detect_arch() -> str:
     machine = (platform.machine() or "").lower()
-    if machine in ("arm64", "aarch64"):
+    bits, _linkage = platform.architecture()
+    if machine in ("arm64", "aarch64") or "ARM64" in bits.upper():
         return "arm64"
+    # 32-bit x86 Python running under WOW64 on 64-bit Windows still reports machine == "AMD64"
+    if sys.maxsize <= 2**32 or "32" in bits:
+        return "x86"
     if machine in ("amd64", "x86_64", "x64"):
         return "x64"
     if machine in ("x86", "i386", "i686", "i86pc"):
-        return "x86"
-    bits, _linkage = platform.architecture()
-    if "ARM64" in bits.upper():
-        return "arm64"
-    if "32" in bits:
         return "x86"
     return "x64"
 
@@ -318,6 +317,24 @@ def run_smoke(zip_path: Path) -> None:
             raise SystemExit(f"SMOKE FAIL: selftest reported failures: {fail_lines}")
         if not pass_lines:
             raise SystemExit("SMOKE FAIL: no [PASS] lines found in selftest output")
+
+        # Also verify truly consoleless detached execution (matches Explorer double-click where sys.stdout/stderr are None)
+        print(f"[smoke] running detached consoleless {exe.name} --selftest")
+        det_flags = getattr(subprocess, "DETACHED_PROCESS", 0)
+        det_proc = subprocess.run(
+            [str(exe), "--selftest"],
+            cwd=str(app_dir),
+            env=env,
+            stdin=None,
+            stdout=None,
+            stderr=None,
+            creationflags=det_flags,
+            timeout=180,
+        )
+        if det_proc.returncode != 0:
+            raise SystemExit(
+                f"SMOKE FAIL: detached consoleless selftest exited with code {det_proc.returncode}"
+            )
 
         # Verify data isolation: config.json and runtime/ inside app dir
         if not (app_dir / "config.json").is_file():

@@ -34,12 +34,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ "${{ matrix.arch }}" = "arm64" ]; then
-            # ARM64: pywebview/pythonnet may fail to build; fall back to core runtime
-            # deps so the app still builds natively and uses desktop.py's Edge --app window.
+            # ARM64: all runtime wheels (including pywebview/pythonnet/Pillow/lz4/brotli/pyinstaller)
+            # are prebuilt on PyPI except cryptography (only used by kkloader's unused HoneycomeSceneData).
             if ! pip install -e ".[dev,build]"; then
-              echo "Full editable install failed on ARM64; installing core runtime deps"
-              pip install fastapi uvicorn python-multipart msgpack kkloader Pillow lz4 pytest httpx pyinstaller
+              echo "Full editable install failed on ARM64; installing native win_arm64 wheels without cryptography"
+              pip install fastapi uvicorn python-multipart pywebview msgpack Pillow lz4 brotli pytest httpx pyinstaller || \
+                pip install fastapi uvicorn python-multipart msgpack Pillow lz4 brotli pytest httpx pyinstaller
+              pip install --no-deps kkloader
               pip install --no-deps -e .
+              python -c "import importlib.util, pathlib; spec = importlib.util.find_spec('kkloader'); assert spec and spec.origin; p = pathlib.Path(spec.origin); s = p.read_text(encoding='utf-8'); target = 'from .HoneycomeSceneData import HoneycomeSceneData  # noqa'; repl = 'try:\n    from .HoneycomeSceneData import HoneycomeSceneData  # noqa\nexcept ImportError:\n    HoneycomeSceneData = None  # type: ignore'; assert target in s or 'except ImportError:' in s; p.write_text(s.replace(target, repl), encoding='utf-8') if target in s else None; print('Patched kkloader optional HoneycomeSceneData import for ARM64')"
             fi
           else
             if ! pip install -e ".[dev,build]"; then

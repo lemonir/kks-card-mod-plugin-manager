@@ -100,7 +100,14 @@ def _selftest() -> int:
     if use_live_http:
         port = _free_port()
         url = f"http://127.0.0.1:{port}"
-        u_cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+        u_cfg = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            log_level="error",
+            log_config=None,
+            access_log=False,
+        )
         srv = uvicorn.Server(u_cfg)
         th = threading.Thread(target=srv.run, name="selftest-uvicorn", daemon=True)
         th.start()
@@ -142,7 +149,16 @@ def _open_edge_app(url: str) -> subprocess.Popen | None:
     return None
 
 
+def _ensure_stdio_streams() -> None:
+    """PyInstaller --noconsole 在桌面双击启动时 sys.stdout/sys.stderr 为 None，提前兜底到 devnull 防止第三方库调 isatty() 崩溃。"""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
 def main() -> int:
+    _ensure_stdio_streams()
     ap = argparse.ArgumentParser(description=f"KKS Studio Desk v{__version__}")
     ap.add_argument("--selftest", action="store_true", help="无头自检后端与前端资源")
     ap.add_argument("--browser", action="store_true", help="强制使用 Edge --app / 浏览器打开")
@@ -178,7 +194,14 @@ def main() -> int:
     )
 
     app = create_app(window_provider=lambda: win_holder["window"])
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        log_config=None,
+        access_log=False,
+    )
     server = uvicorn.Server(config)
 
     srv_thread = threading.Thread(target=server.run, name="uvicorn-server", daemon=True)
