@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import shutil
 import subprocess
 import sys
@@ -201,12 +200,17 @@ def test_dialog_pick_sta_marshaling(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(srv, "_pick_dialog_fallback", _forbid_os_modal)
 
-    if importlib.util.find_spec("webview") is None:
+    try:
+        import webview  # noqa: F401
+    except Exception:
         stub_webview = types.ModuleType("webview")
         stub_webview.FileDialog = types.SimpleNamespace(FOLDER=20, OPEN=10)  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "webview", stub_webview)
 
-    if importlib.util.find_spec("clr") is None:
+    try:
+        import clr  # noqa: F401
+        from System import Action  # noqa: F401
+    except Exception:
         monkeypatch.setitem(sys.modules, "clr", types.ModuleType("clr"))
         stub_sys = types.ModuleType("System")
         stub_sys.Action = lambda fn: types.SimpleNamespace(Invoke=fn)  # type: ignore[attr-defined]
