@@ -3,17 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KKS CardModManager</title>
+  <title>KKS Studio Desk</title>
   <link rel="stylesheet" href="/web/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="主章节导航">
+    <aside class="sidebar" data-i18n-aria="shell.nav_aria" aria-label="主导航">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">CMM</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="brand-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <path d="M8.5 6.5V4h11v13h-3"/>
+            <rect x="4" y="7" width="12" height="13"/>
+            <rect x="12.5" y="4" width="7" height="7" fill="var(--pe-paper)" stroke="var(--pe-brick)"/>
+            <rect x="14.75" y="6.25" width="2.5" height="2.5" fill="var(--pe-brick)" stroke="none"/>
+          </svg>
+        </div>
         <div class="brand-meta">
-          <div class="brand-title">CardModManager</div>
-          <div class="brand-sub">ARCHIVE WORKBENCH</div>
+          <div class="brand-title">KKS Studio Desk</div>
+          <div class="brand-sub" data-i18n="shell.brand_sub">CARD · MOD · PLUGIN</div>
         </div>
       </div>
 
@@ -21,53 +28,70 @@
         <button class="nav-item active" data-view="import" type="button">
           <span class="nav-num">01</span>
           <span class="nav-ico" data-ico="import"></span>
-          <span class="nav-label">一键导入</span>
+          <span class="nav-label" data-i18n="nav.import">文件导入</span>
           <kbd class="nav-kbd" aria-hidden="true">1</kbd>
         </button>
         <button class="nav-item" data-view="gallery" type="button">
           <span class="nav-num">02</span>
           <span class="nav-ico" data-ico="gallery"></span>
-          <span class="nav-label">卡片画廊</span>
+          <span class="nav-label" data-i18n="nav.gallery">卡片画廊</span>
           <kbd class="nav-kbd" aria-hidden="true">2</kbd>
         </button>
         <button class="nav-item" data-view="organize" type="button">
           <span class="nav-num">03</span>
           <span class="nav-ico" data-ico="organize"></span>
-          <span class="nav-label">整理与去重</span>
+          <span class="nav-label" data-i18n="nav.organize">整理与去重</span>
           <kbd class="nav-kbd" aria-hidden="true">3</kbd>
         </button>
         <button class="nav-item" data-view="missing" type="button">
           <span class="nav-num">04</span>
           <span class="nav-ico" data-ico="missing"></span>
-          <span class="nav-label">缺失 Mod</span>
+          <span class="nav-label" data-i18n="nav.missing">缺失 Mod</span>
           <kbd class="nav-kbd" aria-hidden="true">4</kbd>
         </button>
-        <button class="nav-item" data-view="convert" type="button">
+        <button class="nav-item" data-view="plugins" type="button">
           <span class="nav-num">05</span>
-          <span class="nav-ico" data-ico="convert"></span>
-          <span class="nav-label">兼容转换</span>
+          <span class="nav-ico" data-ico="puzzle"></span>
+          <span class="nav-label" data-i18n="nav.plugins">插件管理</span>
           <kbd class="nav-kbd" aria-hidden="true">5</kbd>
+        </button>
+        <button class="nav-item" data-view="convert" type="button">
+          <span class="nav-num">06</span>
+          <span class="nav-ico" data-ico="convert"></span>
+          <span class="nav-label" data-i18n="nav.convert">兼容转换</span>
+          <kbd class="nav-kbd" aria-hidden="true">6</kbd>
+        </button>
+        <button class="nav-item" data-view="backups" type="button">
+          <span class="nav-num">07</span>
+          <span class="nav-ico" data-ico="history"></span>
+          <span class="nav-label" data-i18n="nav.backups">备份管理</span>
+          <kbd class="nav-kbd" aria-hidden="true">7</kbd>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <button class="index-pill" id="index-pill" type="button" title="点击增量刷新本地索引">
+        <button class="index-pill" id="index-pill" type="button" data-i18n-title="shell.index_tip" title="点击刷新本地索引">
           <div class="index-pill-head">
             <span class="dot-live" id="index-dot"></span>
-            <span>本地索引</span>
+            <span data-i18n="shell.index_title">本地索引</span>
             <span class="sync-badge" data-ico="refresh"></span>
           </div>
-          <div class="index-stats" id="index-stats">点击同步本地库</div>
+          <div class="index-stats" id="index-stats" data-i18n="shell.index_idle">点击同步本地库</div>
+        </button>
+
+        <button class="debug-pill hidden" id="debug-pill" type="button" data-i18n-title="shell.debug_pill_tip" title="调试模式已开启，点击查看日志与诊断信息">
+          <span data-ico="terminal"></span>
+          <span data-i18n="shell.debug_pill">DEBUG · 详细日志</span>
         </button>
 
         <div class="sidebar-tools">
-          <button class="btn-ghost sidebar-tool-btn" id="btn-open-settings" type="button" title="路径与偏好设置">
+          <button class="btn-ghost sidebar-tool-btn" id="btn-open-settings" type="button" data-i18n-title="shell.settings_tip" title="路径、语言与系统设置">
             <span data-ico="settings"></span>
-            <span>设置</span>
+            <span data-i18n="shell.settings">设置</span>
           </button>
-          <button class="btn-ghost sidebar-tool-btn" id="btn-theme" type="button" title="切换暖纸浅色 / 暖炭暗房模式">
+          <button class="btn-ghost sidebar-tool-btn" id="btn-theme" type="button" data-i18n-title="shell.theme_tip" title="切换浅色 / 深色主题">
             <span id="theme-ico" data-ico="moon"></span>
-            <span id="theme-label">暗房</span>
+            <span id="theme-label" data-i18n="shell.theme_dark">深色</span>
           </button>
         </div>
       </div>
@@ -83,7 +107,7 @@
   </div>
 
   <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
-  <aside class="drawer hidden" id="drawer" role="dialog" aria-modal="true" aria-label="档案详情面板" tabindex="-1"></aside>
+  <aside class="drawer hidden" id="drawer" role="dialog" aria-modal="true" data-i18n-aria="shell.drawer_aria" aria-label="详情面板" tabindex="-1"></aside>
 
   <div class="modal-backdrop hidden" id="modal-backdrop">
     <div class="modal-card" id="modal-card" role="dialog" aria-modal="true" tabindex="-1"></div>

@@ -40,6 +40,21 @@ const ICONS = {
   "check-circle": `<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>`,
   "x-circle": `<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5l5 5"/><path d="M14.5 9.5l-5 5"/>`,
   trash: `<path d="M4 6h16"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/>`,
+  puzzle: `<path d="M9 3h6v3a2 2 0 1 1 0 4v3h3v6h-3a2 2 0 1 1-4 0H6v-3a2 2 0 1 0 0-4V6h3z"/>`,
+  github: `<path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>`,
+  history: `<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>`,
+  lock: `<rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`,
+  unlock: `<rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>`,
+  edit: `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>`,
+  restore: `<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 16v-5"/><path d="M9.5 13.5L12 11l2.5 2.5"/>`,
+  sliders: `<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>`,
+  power: `<path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>`,
+  eye: `<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>`,
+  "eye-off": `<path d="M17.9 17.9A10.9 10.9 0 0 1 12 18c-6.5 0-10-6-10-6a18.5 18.5 0 0 1 4.2-4.8"/><path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c6.5 0 10 6 10 6a18.5 18.5 0 0 1-2.5 3.5"/><path d="M3 3l18 18"/>`,
+  plus: `<path d="M12 5v14"/><path d="M5 12h14"/>`,
+  "cloud-download": `<path d="M8 17l4 4 4-4"/><path d="M12 12v9"/><path d="M20.4 15.9A5 5 0 0 0 18 7h-1.3A8 8 0 1 0 4 15.2"/>`,
+  terminal: `<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>`,
+  brand: `<path d="M8.5 6.5V4h11v13h-3"/><rect x="4" y="7" width="12" height="13"/><rect x="12.5" y="4" width="7" height="7" fill="var(--pe-paper)" stroke="var(--pe-brick)"/><rect x="14.75" y="6.25" width="2.5" height="2.5" fill="var(--pe-brick)" stroke="none"/>`,
 };
 
 export function icon(name, cls = "") {

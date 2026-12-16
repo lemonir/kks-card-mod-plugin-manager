@@ -16,8 +16,8 @@ if exist "%ROOT%.venv\Scripts\python.exe" (
 %PY% -m card_mod_manager %*
 if errorlevel 1 (
   echo.
-  echo CardModManager exited with an error.
-  echo Make sure dependencies are installed: pip install -r requirements.txt
+  echo KKS Studio Desk exited with an error.
+  echo Make sure dependencies are installed: pip install -e .
   pause
 )
 endlocal

@@ -1,3 +1,5 @@
+import { t } from "/web/i18n/index.js";
+
 /**
  * 视差杂志排版引擎：单 rAF 滚动视差、阅读进度轨、章节卷首、焦点锁定与公共助手。
  */
@@ -5,22 +7,28 @@
 export function initEditorialScroll(scrollEl, progressBarEl) {
   let nodes = [];
   let rafId = 0;
+  let cachedMaxScroll = 0;
+  let metricsDirty = true;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   function update() {
     rafId = 0;
-    const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    if (metricsDirty) {
+      cachedMaxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+      metricsDirty = false;
+    }
     const top = scrollEl.scrollTop;
-    const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, top / maxScroll)) : 0;
+    const ratio = cachedMaxScroll > 0 ? Math.min(1, Math.max(0, top / cachedMaxScroll)) : 0;
 
     if (progressBarEl && progressBarEl.dataset.jobActive !== "1") {
       progressBarEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
     }
 
+    if (!nodes.length) return;
     const disableParallax = reducedMotion.matches || window.innerWidth < 900;
     for (const el of nodes) {
       if (disableParallax) {
-        el.style.transform = "none";
+        if (el.style.transform !== "none") el.style.transform = "none";
         continue;
       }
       const rate = parseFloat(el.dataset.parallax || "0.15");
@@ -35,13 +43,19 @@ export function initEditorialScroll(scrollEl, progressBarEl) {
     rafId = window.requestAnimationFrame(update);
   }
 
+  function onResize() {
+    metricsDirty = true;
+    schedule();
+  }
+
   scrollEl.addEventListener("scroll", schedule, { passive: true });
-  window.addEventListener("resize", schedule, { passive: true });
+  window.addEventListener("resize", onResize, { passive: true });
 
   return {
     refresh(resetTop = true) {
       if (resetTop) scrollEl.scrollTop = 0;
       nodes = Array.from(scrollEl.querySelectorAll("[data-parallax]")).slice(0, 3);
+      metricsDirty = true;
       update();
     },
   };
@@ -68,10 +82,10 @@ export function renderChapterHeader({ num, eyebrow, title, subtitle, actionsHtml
 }
 
 export function getBackupRoot(state) {
-  return state?.config?.paths?.backup_root || "备份根目录";
+  return state?.config?.paths?.backup_root || t("common.backup_root");
 }
 
-export async function copyText(text, label = "内容", toastFn = null) {
+export async function copyText(text, label = "", toastFn = null) {
   const val = String(text ?? "");
   if (!val) return false;
   try {
@@ -91,7 +105,7 @@ export async function copyText(text, label = "内容", toastFn = null) {
     document.execCommand("copy");
     ta.remove();
   }
-  if (toastFn) toastFn(`已复制${label}`, "ok");
+  if (toastFn) toastFn(t("common.copied", { label: label || t("common.content") }), "ok");
   return true;
 }
 
@@ -235,26 +249,32 @@ export function closeEditorialCombobox() {
 }
 
 function _positionComboMenu(inputEl, menu) {
+  // 先完成全部几何读取，再统一写入样式，避免强制同步回流
   const rect = inputEl.getBoundingClientRect();
-  const width = Math.min(Math.max(rect.width, 200), window.innerWidth - 16);
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  const estNaturalH = Math.min(menu.scrollHeight || 220, 248);
+
+  const width = Math.min(Math.max(rect.width, 200), winW - 16);
+  const left = Math.max(8, Math.min(rect.left, winW - width - 8));
+  const spaceBelow = winH - rect.bottom - 8;
+  const spaceAbove = rect.top - 8;
+
+  let maxH;
+  let top;
+  if (spaceBelow < 180 && spaceAbove > spaceBelow) {
+    maxH = Math.max(120, Math.min(248, spaceAbove - 4));
+    const actualH = Math.min(estNaturalH, maxH);
+    top = Math.max(8, Math.round(rect.top - actualH - 3));
+  } else {
+    maxH = Math.max(120, Math.min(248, spaceBelow - 4));
+    top = Math.round(rect.bottom + 3);
+  }
+
   menu.style.width = `${Math.round(width)}px`;
   menu.style.left = `${Math.round(left)}px`;
-
-  const spaceBelow = window.innerHeight - rect.bottom - 8;
-  const spaceAbove = rect.top - 8;
-  const naturalH = Math.min(menu.scrollHeight || 220, 248);
-
-  if (spaceBelow < 180 && spaceAbove > spaceBelow) {
-    const maxH = Math.max(120, Math.min(248, spaceAbove - 4));
-    menu.style.maxHeight = `${maxH}px`;
-    const actualH = Math.min(naturalH, maxH);
-    menu.style.top = `${Math.max(8, Math.round(rect.top - actualH - 3))}px`;
-  } else {
-    const maxH = Math.max(120, Math.min(248, spaceBelow - 4));
-    menu.style.maxHeight = `${maxH}px`;
-    menu.style.top = `${Math.round(rect.bottom + 3)}px`;
-  }
+  menu.style.maxHeight = `${maxH}px`;
+  menu.style.top = `${top}px`;
 }
 
 function _syncComboActiveRow(menu) {
@@ -300,8 +320,8 @@ function _openComboFor(inputEl, optionsOrFn) {
   comboActiveIdx = shown.length ? 0 : -1;
 
   const headText = ql
-    ? `匹配 ${ranked.length} / ${allOpts.length} 项${ranked.length > 60 ? "（显示前 60）" : ""}`
-    : `作者候选 · 共 ${allOpts.length} 项${allOpts.length > 60 ? "（显示前 60）" : ""}`;
+    ? `${t("combo.matched", { matched: ranked.length, total: allOpts.length })}${ranked.length > 60 ? t("combo.top60") : ""}`
+    : `${t("combo.candidates", { total: allOpts.length })}${allOpts.length > 60 ? t("combo.top60") : ""}`;
 
   menu.innerHTML = `
     <div class="ed-combo-head">${headText}</div>
@@ -313,7 +333,7 @@ function _openComboFor(inputEl, optionsOrFn) {
                 `<div class="ed-combo-opt${idx === comboActiveIdx ? " active" : ""}" role="option" aria-selected="${idx === comboActiveIdx ? "true" : "false"}" data-idx="${idx}">${_highlightMatch(opt, query)}</div>`
             )
             .join("")
-        : `<div class="ed-combo-empty">无匹配目录，可直接使用「${_escapeComboHtml(query)}」</div>`
+        : `<div class="ed-combo-empty">${_escapeComboHtml(t("combo.empty_use", { query }))}</div>`
     }
   `;
   menu.classList.remove("hidden");

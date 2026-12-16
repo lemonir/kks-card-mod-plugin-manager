@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kks-card-mod-plugin-manager"
-version = "2.0.0"
-description = "Koikatsu Sunshine (KKS) Card, Zipmod & Plugin Manager — 恋活 KKS 角色卡 / 服装卡 / Zipmod（及插件管理）一站式桌面工具"
+version = "2.2.0"
+description = "KKS Studio Desk — 恋活 Koikatsu Sunshine (KKS) 角色卡 / 服装卡 / 场景卡 / Zipmod / BepInEx 插件一站式绿色桌面工具"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
@@ -50,8 +50,12 @@ dev = [
     "pytest>=8.0.0",
     "httpx>=0.27.0",
 ]
+build = [
+    "pyinstaller>=6.10.0",
+]
 
 [project.scripts]
+kks-studio-desk = "card_mod_manager.desktop:main"
 kks-card-mod-manager = "card_mod_manager.desktop:main"
 
 [project.urls]
@@ -67,6 +71,7 @@ include = ["card_mod_manager*"]
 [tool.setuptools.package-data]
 card_mod_manager = [
     "manual_links.json",
+    "plugin_catalog.json",
     "web/*",
     "web/**/*",
     "vendor/kktools/LICENSE",

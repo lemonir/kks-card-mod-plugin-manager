@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from card_mod_manager import __version__
 from card_mod_manager.config import DEFAULT_CONFIG, save_config
 from card_mod_manager.index_db import IndexDB
 from card_mod_manager.server import create_app
@@ -31,7 +32,12 @@ def _setup_client(tmp_path: Path) -> tuple[TestClient, dict]:
     cfg_path = tmp_path / "config.json"
     save_config(cfg, cfg_path)
     db = IndexDB(tmp_path / "index.sqlite")
-    app = create_app(cfg_path=cfg_path, db=db, manual_links_path=tmp_path / "manual_links.json")
+    app = create_app(
+        cfg_path=cfg_path,
+        db=db,
+        manual_links_path=tmp_path / "manual_links.json",
+        logs_dir=tmp_path / "logs",
+    )
     return TestClient(app), cfg
 
 
@@ -40,7 +46,7 @@ def test_api_end_to_end(tmp_path: Path):
 
     r = client.get("/api/bootstrap")
     assert r.status_code == 200
-    assert r.json()["version"] == "2.0.0"
+    assert r.json()["version"] == __version__
     assert r.json()["config"]["ui"]["theme"] == "light"
 
     # 准备 1 个测试 zipmod 与 1 张合成女角色卡做 preview-sync -> apply
@@ -174,7 +180,9 @@ def test_api_end_to_end(tmp_path: Path):
         "/web/views/gallery.js",
         "/web/views/organize.js",
         "/web/views/missing.js",
+        "/web/views/plugins.js",
         "/web/views/convert.js",
+        "/web/views/backups.js",
         "/web/views/settings.js",
     ):
         assert client.get(asset_url).status_code == 200

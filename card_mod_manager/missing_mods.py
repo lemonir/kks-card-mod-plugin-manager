@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import socket
 import tempfile
@@ -13,14 +14,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import MANUAL_LINKS_PATH, RUNTIME_DIR
+from . import diagnostics
+from .config import BUNDLED_MANUAL_LINKS_PATH, MANUAL_LINKS_PATH, RUNTIME_DIR, temp_root
 from .index_db import IndexDB
 from .parsers import inspect_zipmod, read_zipmod_manifest
 from .safety import ToolError, safe_copy, safe_target
 
 ProgressCB = Callable[[int, int, str], None]
 
-UA = "KKKS-CardModManager/2.0 (offline-friendly)"
+UA = "KKS-Studio-Desk/2.2.0 (offline-friendly)"
 HREF_RE = re.compile(r'href="([^"]+)"', re.IGNORECASE)
 ZIPMOD_RE = re.compile(r"\.(zipmod|zipmod_|zip)$", re.IGNORECASE)
 ART_RE = re.compile(
@@ -76,7 +78,14 @@ def platform_badge(label: str, url: str) -> str:
 # -------------------- manual_links.json 读写 --------------------
 
 def load_manual_links(path: Path | None = None) -> dict[str, list[dict[str, str]]]:
-    target = Path(path) if path else MANUAL_LINKS_PATH
+    if path:
+        target = Path(path)
+    elif MANUAL_LINKS_PATH.is_file():
+        target = MANUAL_LINKS_PATH
+    elif BUNDLED_MANUAL_LINKS_PATH.is_file():
+        target = BUNDLED_MANUAL_LINKS_PATH
+    else:
+        return {}
     if not target.is_file():
         return {}
     try:
@@ -691,7 +700,7 @@ def download_missing(
     cache_dirty = False
     url_cache: dict[str, Path] = {}
 
-    with tempfile.TemporaryDirectory(prefix="kks_cmm_dl_") as td:
+    with tempfile.TemporaryDirectory(prefix="kks_desk_dl_", dir=str(temp_root())) as td:
         staging_dir = Path(td)
         try:
             for idx, guid in enumerate(guids, 1):
@@ -807,4 +816,10 @@ def download_missing(
                 except Exception:
                     pass
 
+    diagnostics.log_event(
+        "missing",
+        logging.WARNING if failed else logging.INFO,
+        f"缺失 Mod 下载完成：成功 {len(downloaded)}，失败 {len(failed)}",
+        extra={"requested": len(guids), "downloaded": len(downloaded), "failed": len(failed)},
+    )
     return {"downloaded": downloaded, "failed": failed}

@@ -36,6 +36,15 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
 
+      - name: Check frontend JS syntax and i18n parity
+        shell: pwsh
+        run: |
+          Get-ChildItem card_mod_manager\web -Recurse -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node -e "import('./card_mod_manager/web/i18n/zh-CN.js').then(async ({default:a})=>{const [b,c,d]=await Promise.all(['zh-TW','en','ja'].map(l=>import('./card_mod_manager/web/i18n/'+l+'.js').then(m=>m.default)));const ka=Object.keys(a).sort().join(',');for (const [n,o] of [['zh-TW',b],['en',c],['ja',d]]){if(Object.keys(o).sort().join(',')!==ka){console.error('Key mismatch in',n);process.exit(1);}}console.log('i18n parity OK:',Object.keys(a).length,'keys');});"
+
       - name: Verify no personal path leaks in tracked files
         shell: pwsh
         run: |

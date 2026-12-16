@@ -1,5 +1,6 @@
-import { api, closeModal, escHtml, openModal, runJob, state, toast, updateStatsUI } from "/web/app.js";
+import { api, closeModal, escHtml, getViewSession, isViewActive, openModal, openShell, runApiJob, runJob, state, toast, updateStatsUI } from "/web/app.js";
 import { copyText, renderChapterHeader } from "/web/editorial.js";
+import { t } from "/web/i18n/index.js";
 import { icon } from "/web/icons.js";
 
 const mState = {
@@ -11,6 +12,7 @@ const mState = {
 };
 
 let lastDownloadReport = null;
+let missingScanSeq = 0;
 
 export function renderMissingView(container) {
   let redirectedFromGallery = false;
@@ -22,9 +24,9 @@ export function renderMissingView(container) {
 
   const headerHtml = renderChapterHeader({
     num: "04",
-    eyebrow: "DEPENDENCY AUDIT",
-    title: "缺失 Mod 诊断",
-    subtitle: "离线秒扫全库依赖状态，支持纯 KK 兼容修复、自定义来源与按需联网补齐。",
+    eyebrow: t("view.missing.eyebrow"),
+    title: t("view.missing.title"),
+    subtitle: t("view.missing.sub"),
   });
 
   container.innerHTML = `
@@ -32,26 +34,28 @@ export function renderMissingView(container) {
 
     <div class="sticky-toolbar">
       <div class="toolbar">
-        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-chara" ${mState.includeChara ? "checked" : ""} /> 角色卡</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-coord" ${mState.includeCoord ? "checked" : ""} /> 服装卡</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-scene" ${mState.includeScene ? "checked" : ""} /> 场景卡</label>
-        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-ver" ${mState.onlyVerified ? "checked" : ""} /> 仅看已核实来源</label>
-        <input id="ms-q" data-global-search placeholder="筛选 GUID 或卡名… (按 / 聚焦)" value="${escHtml(mState.q)}" style="width:220px" />
-        <button class="btn-primary" id="ms-scan" type="button">${icon("search", "ico-sm")} 扫描缺失</button>
-        <button class="btn-secondary" id="ms-online" type="button" style="margin-left:auto">${icon("globe", "ico-sm")} 联网刷新源站</button>
-        <button class="btn-secondary" id="ms-export-ids" type="button" disabled>${icon("file", "ico-sm")} 导出 ModID</button>
-        <button class="btn-secondary" id="ms-dl-all" type="button" disabled>${icon("download", "ico-sm")} 尝试下载直链项</button>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-chara" ${mState.includeChara ? "checked" : ""} /> ${escHtml(t("missing.chara"))}</label>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-coord" ${mState.includeCoord ? "checked" : ""} /> ${escHtml(t("missing.coord"))}</label>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-scene" ${mState.includeScene ? "checked" : ""} /> ${escHtml(t("missing.scene"))}</label>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="ms-ver" ${mState.onlyVerified ? "checked" : ""} /> ${escHtml(t("missing.only_verified"))}</label>
+        <input id="ms-q" data-global-search placeholder="${escHtml(t("missing.search_placeholder"))}" value="${escHtml(mState.q)}" style="width:220px" />
+        <button class="btn-primary" id="ms-scan" type="button">${icon("search", "ico-sm")} ${escHtml(t("missing.scan_btn"))}</button>
+        <button class="btn-secondary" id="ms-online" type="button" style="margin-left:auto">${icon("globe", "ico-sm")} ${escHtml(t("missing.refresh_sources"))}</button>
+        <button class="btn-secondary" id="ms-export-ids" type="button" disabled>${icon("file", "ico-sm")} ${escHtml(t("missing.export_ids"))}</button>
+        <button class="btn-secondary" id="ms-dl-all" type="button" disabled>${icon("download", "ico-sm")} ${escHtml(t("missing.dl_direct"))}</button>
       </div>
-      <div class="item-sub mono-num" id="ms-summary" style="margin-top:8px">离线扫描秒级完成，不会擅自联网；点击「联网刷新源站」可拉取 BetterRepack / KK Archive 索引。</div>
+      <div class="item-sub mono-num" id="ms-summary" style="margin-top:8px">${escHtml(t("missing.init_hint"))}</div>
     </div>
 
     <div id="ms-dl-report"></div>
     <div id="ms-table-wrap"></div>
   `;
 
+  const { epoch } = getViewSession();
   let lastRows = [];
 
   function renderDownloadReport() {
+    if (!isViewActive("missing", epoch)) return;
     const repEl = document.getElementById("ms-dl-report");
     if (!repEl) return;
     if (!lastDownloadReport) {
@@ -63,12 +67,12 @@ export function renderMissingView(container) {
     repEl.innerHTML = `
       <div class="editorial-panel" style="margin-bottom:14px;border-left:3px solid ${failList.length && !okList.length ? "var(--st-red)" : "var(--st-green)"}">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:${okList.length || failList.length ? "8px" : "0"}">
-          <b>直链下载结果：成功入库 ${okList.length} 项，失败 ${failList.length} 项</b>
-          <button class="btn-ghost btn-sm" id="ms-dl-rep-close" type="button">${icon("close", "ico-sm")} 收起</button>
+          <b>${escHtml(t("missing.dl_report_title", { ok: okList.length, fail: failList.length }))}</b>
+          <button class="btn-ghost btn-sm" id="ms-dl-rep-close" type="button">${icon("close", "ico-sm")} ${escHtml(t("common.collapse"))}</button>
         </div>
         ${okList.length ? `
           <div style="margin-bottom:6px">
-            ${okList.map((d) => `<div class="item-sub" style="color:var(--st-green)">✓ <code>${escHtml(d.guid)}</code> → <code>${escHtml(d.folder)}</code>${d.matched_via === "migration" ? ` （经 manifest migrationInfo 兼容：<code>${escHtml(d.actual_guid || "")}</code>）` : ""}</div>`).join("")}
+            ${okList.map((d) => `<div class="item-sub" style="color:var(--st-green)">✓ <code>${escHtml(d.guid)}</code> → <code>${escHtml(d.folder)}</code>${d.matched_via === "migration" ? escHtml(t("missing.dl_migrated", { guid: d.actual_guid || "" })) : ""}</div>`).join("")}
           </div>
         ` : ""}
         ${failList.length ? `
@@ -76,7 +80,7 @@ export function renderMissingView(container) {
             ${failList.map((f) => `
               <div class="item-sub" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--pe-rule)">
                 <span><code>${escHtml(f.guid)}</code> — <span style="color:var(--st-red)">${escHtml(f.error)}</span></span>
-                ${f.url ? `<button type="button" class="link-chip ms-rep-open" data-url="${encodeURIComponent(f.url)}">${icon("external", "ico-sm")} 浏览器下载</button>` : ""}
+                ${f.url ? `<button type="button" class="link-chip ms-rep-open" data-url="${encodeURIComponent(f.url)}">${icon("external", "ico-sm")} ${escHtml(t("missing.open_browser_dl"))}</button>` : ""}
               </div>
             `).join("")}
           </div>
@@ -99,6 +103,7 @@ export function renderMissingView(container) {
   renderDownloadReport();
 
   async function doScan(refresh = false) {
+    const seq = ++missingScanSeq;
     const chEl = document.getElementById("ms-chara");
     const coEl = document.getElementById("ms-coord");
     const scEl = document.getElementById("ms-scene");
@@ -116,12 +121,12 @@ export function renderMissingView(container) {
     if (mState.includeChara) types.push("chara_f", "chara_m");
     if (mState.includeCoord) types.push("coordinate");
     if (mState.includeScene) types.push("scene");
-    if (!types.length) { toast("至少勾选一种卡片类型", "err"); return; }
+    if (!types.length) { toast(t("missing.pick_one_type"), "err"); return; }
 
     const scanBtn = document.getElementById("ms-scan");
     if (refresh && scanBtn) {
       scanBtn.disabled = true;
-      scanBtn.textContent = "同步并扫描中…";
+      scanBtn.textContent = t("missing.scanning");
     }
     try {
       const qs = new URLSearchParams({
@@ -131,15 +136,23 @@ export function renderMissingView(container) {
         refresh: String(refresh),
       });
       const data = await api(`/api/missing/scan?${qs.toString()}`);
+      if (seq !== missingScanSeq || !isViewActive("missing", epoch)) return;
       const summaryEl = document.getElementById("ms-summary");
       const wrap = document.getElementById("ms-table-wrap");
       if (!summaryEl || !wrap || !container.isConnected) return;
       if (data.stats) updateStatsUI(data.stats);
       lastRows = data.rows || [];
       const s = data.summary;
-      const kkHint = s.kk_skipped_total ? `（其中 ${s.kk_skipped_total} 个本地已有但因仅限 KK 被跳过）` : "";
-      summaryEl.textContent =
-        `已检查 ${s.cards_total} 张卡：共引用 ${s.referenced} 个 ModID，本地可用 ${s.present}，不可用 ${s.missing_total}${kkHint}；源站缓存 BR=${data.cache_info.betterrepack} / KA=${data.cache_info.kkarchive}`;
+      const kkHint = s.kk_skipped_total ? t("missing.summary_kk_hint", { count: s.kk_skipped_total }) : "";
+      summaryEl.textContent = t("missing.summary", {
+        cards: s.cards_total,
+        ref: s.referenced,
+        present: s.present,
+        missing: s.missing_total,
+        kkHint,
+        br: data.cache_info.betterrepack,
+        ka: data.cache_info.kkarchive,
+      });
 
       const expBtn = document.getElementById("ms-export-ids");
       if (expBtn) expBtn.disabled = lastRows.length === 0;
@@ -147,52 +160,52 @@ export function renderMissingView(container) {
       const directGuids = lastRows.filter((r) => r.can_auto_download).map((r) => r.guid);
       const dlBtn = document.getElementById("ms-dl-all");
       dlBtn.disabled = directGuids.length === 0;
-      dlBtn.innerHTML = `${icon("download", "ico-sm")} 尝试下载直链项 (${directGuids.length})`;
+      dlBtn.innerHTML = `${icon("download", "ico-sm")} ${escHtml(t("missing.dl_direct_count", { count: directGuids.length }))}`;
 
       const kkSkippedRows = lastRows.filter((r) => r.status === "kk_skipped" && (r.local_paths || []).length);
       const kkPaths = [...new Set(kkSkippedRows.flatMap((r) => r.local_paths || []))];
 
       if (!lastRows.length) {
-        wrap.innerHTML = `<div class="editorial-panel" style="text-align:center;color:var(--st-green)">${icon("check-circle", "ico-sm")} 当前筛选下无缺失 Mod</div>`;
+        wrap.innerHTML = `<div class="editorial-panel" style="text-align:center;color:var(--st-green)">${icon("check-circle", "ico-sm")} ${escHtml(t("missing.no_missing"))}</div>`;
         return;
       }
 
       const kkBanner = kkPaths.length ? `
         <div class="editorial-callout is-amber" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-          <span>${icon("warning", "ico-sm")} 检测到 <b>${kkSkippedRows.length}</b> 个依赖 Mod（共 <b>${kkPaths.length}</b> 个本地压缩包）已在你的 <code>mods/</code> 目录中，但因 <code>manifest.xml</code> 仅标了 <code>Koikatsu</code> 而被 KKS Sideloader 跳过。</span>
-          <button class="btn-primary" id="ms-fix-kk-all" type="button" style="white-space:nowrap">${icon("wrench", "ico-sm")} 一键修复这 ${kkPaths.length} 个纯 KK 包</button>
+          <span>${icon("warning", "ico-sm")} ${escHtml(t("missing.kk_banner", { mods: kkSkippedRows.length, files: kkPaths.length }))}</span>
+          <button class="btn-primary" id="ms-fix-kk-all" type="button" style="white-space:nowrap">${icon("wrench", "ico-sm")} ${escHtml(t("missing.fix_kk_all", { count: kkPaths.length }))}</button>
         </div>
       ` : "";
 
       wrap.innerHTML = `
         ${kkBanner}
         <table class="data-table">
-          <thead><tr><th>缺失 GUID</th><th>引用卡数</th><th>状态 / 来源</th><th>可用链接 & 操作</th></tr></thead>
+          <thead><tr><th>${escHtml(t("missing.col_guid"))}</th><th>${escHtml(t("missing.col_cards"))}</th><th>${escHtml(t("missing.col_status"))}</th><th>${escHtml(t("missing.col_actions"))}</th></tr></thead>
           <tbody>
             ${lastRows.slice(0, 400).map((r) => {
-              let statusHtml = `<span class="badge ${r.has_verified ? "b-green" : "b-muted"}">${r.has_verified ? "已核实" : "搜索"}</span>`;
+              let statusHtml = `<span class="badge ${r.has_verified ? "b-green" : "b-muted"}">${escHtml(r.has_verified ? t("missing.badge_verified") : t("missing.badge_search"))}</span>`;
               let extraAction = "";
               if (r.status === "kk_skipped") {
-                statusHtml = `<span class="badge b-amber" title="${escHtml((r.local_paths || []).join("\n"))}">仅限 KK（会被跳过）</span>`;
-                extraAction = `<button class="btn-primary btn-sm" type="button" data-fix-kk="${encodeURIComponent(JSON.stringify(r.local_paths || []))}">${icon("wrench", "ico-sm")} 补齐 KKS 标签</button>`;
+                statusHtml = `<span class="badge b-amber" title="${escHtml((r.local_paths || []).join("\n"))}">${escHtml(t("missing.badge_kk_skipped"))}</span>`;
+                extraAction = `<button class="btn-primary btn-sm" type="button" data-fix-kk="${encodeURIComponent(JSON.stringify(r.local_paths || []))}">${icon("wrench", "ico-sm")} ${escHtml(t("missing.fix_kk_btn"))}</button>`;
               } else if (r.status === "disabled") {
-                statusHtml = `<span class="badge b-muted" title="${escHtml((r.local_paths || []).join("\n"))}">已禁用(.zipmod_)</span>`;
+                statusHtml = `<span class="badge b-muted" title="${escHtml((r.local_paths || []).join("\n"))}">${escHtml(t("missing.badge_disabled"))}</span>`;
               }
               return `
               <tr>
                 <td>
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                     <code>${escHtml(r.guid)}</code>
-                    <button type="button" class="copy-mini-btn ms-copy-guid" data-guid="${escHtml(r.guid)}" title="复制 GUID">${icon("copy", "ico-sm")}</button>
+                    <button type="button" class="copy-mini-btn ms-copy-guid" data-guid="${escHtml(r.guid)}" title="${escHtml(t("gallery.copy_guid_tip"))}">${icon("copy", "ico-sm")}</button>
                   </div>
-                  <div class="item-sub">${escHtml((r.samples || []).slice(0, 2).join("、"))}</div>
+                  <div class="item-sub">${escHtml((r.samples || []).slice(0, 2).join(", "))}</div>
                 </td>
                 <td class="mono-num"><b>${r.cards}</b></td>
                 <td>${statusHtml}</td>
                 <td>
                   ${extraAction}
                   ${r.links.map((l) => `<button type="button" class="link-chip" data-url="${encodeURIComponent(l.url)}" title="${escHtml(l.label)}">${icon("external", "ico-sm")} ${escHtml(l.badge)}</button>`).join("")}
-                  <button type="button" class="btn-ghost btn-sm" data-add-guid="${encodeURIComponent(r.guid)}">+ 添加来源</button>
+                  <button type="button" class="btn-ghost btn-sm" data-add-guid="${encodeURIComponent(r.guid)}">${escHtml(t("missing.add_source"))}</button>
                 </td>
               </tr>`;
             }).join("")}
@@ -203,53 +216,49 @@ export function renderMissingView(container) {
       async function fixKkPaths(paths) {
         if (!paths.length) return;
         try {
-          const { job_id } = await api("/api/kk-compat/apply", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ paths }),
-          });
-          const res = await runJob(job_id);
-          toast(`修复完成：成功 ${res.patched_count}，失败 ${res.failed_count}（重启游戏后生效）`, res.failed_count ? "err" : "ok");
-          doScan(true);
+          const res = await runApiJob("/api/kk-compat/apply", { paths });
+          toast(t("missing.fix_done", { ok: res.patched_count, fail: res.failed_count }), res.failed_count ? "err" : "ok");
+          if (isViewActive("missing", epoch)) doScan(true);
         } catch (e) {
-          toast(`修复失败：${e.message}`, "err");
+          toast(t("missing.fix_fail", { msg: e.message }), "err");
         }
       }
 
       const fixAllBtn = document.getElementById("ms-fix-kk-all");
       if (fixAllBtn) fixAllBtn.onclick = () => fixKkPaths(kkPaths);
-      wrap.querySelectorAll("[data-fix-kk]").forEach((b) => {
-        b.onclick = () => fixKkPaths(JSON.parse(decodeURIComponent(b.dataset.fixKk)));
-      });
 
-      wrap.querySelectorAll(".ms-copy-guid").forEach((b) => {
-        b.onclick = () => copyText(b.dataset.guid, "GUID", toast);
-      });
-
-      wrap.querySelectorAll("[data-url]").forEach((b) => {
-        b.onclick = () => api("/api/shell/open", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "open_url", target: decodeURIComponent(b.dataset.url) }),
-        });
-      });
-
-      wrap.querySelectorAll("[data-add-guid]").forEach((b) => {
-        b.onclick = () => {
-          const g = decodeURIComponent(b.dataset.addGuid);
-          openModal(`
-            <h3>添加自定义 Mod 来源</h3>
-            <div class="item-sub" style="margin-bottom:10px">GUID：<code>${escHtml(g)}</code>（将保存到 manual_links.json）</div>
+      wrap.onclick = (e) => {
+        const fixBtn = e.target.closest("[data-fix-kk]");
+        if (fixBtn) {
+          fixKkPaths(JSON.parse(decodeURIComponent(fixBtn.dataset.fixKk)));
+          return;
+        }
+        const copyBtn = e.target.closest(".ms-copy-guid");
+        if (copyBtn) {
+          copyText(copyBtn.dataset.guid, "GUID", toast);
+          return;
+        }
+        const urlBtn = e.target.closest("[data-url]");
+        if (urlBtn) {
+          openShell("open_url", decodeURIComponent(urlBtn.dataset.url));
+          return;
+        }
+        const addBtn = e.target.closest("[data-add-guid]");
+        if (addBtn) {
+          const g = decodeURIComponent(addBtn.dataset.addGuid);
+          const mToken = openModal(`
+            <h3>${escHtml(t("missing.add_modal_title"))}</h3>
+            <div class="item-sub" style="margin-bottom:10px">${escHtml(t("missing.add_modal_sub", { guid: g }))}</div>
             <div style="display:flex;flex-direction:column;gap:8px">
-              <input id="ml-label" placeholder="来源说明（如：作者 Patreon 免费帖）" />
+              <input id="ml-label" placeholder="${escHtml(t("missing.add_label_ph"))}" />
               <input id="ml-url" placeholder="https://..." />
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
-              <button class="btn-ghost" id="ml-cancel" type="button">取消</button>
-              <button class="btn-primary" id="ml-save" type="button">保存</button>
+              <button class="btn-ghost" id="ml-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+              <button class="btn-primary" id="ml-save" type="button">${escHtml(t("common.save"))}</button>
             </div>
           `);
-          document.getElementById("ml-cancel").onclick = closeModal;
+          document.getElementById("ml-cancel").onclick = () => closeModal(mToken);
           document.getElementById("ml-save").onclick = async () => {
             try {
               await api("/api/missing/manual-links", {
@@ -261,19 +270,19 @@ export function renderMissingView(container) {
                   url: document.getElementById("ml-url").value,
                 }),
               });
-              closeModal();
-              toast("已保存到 manual_links.json", "ok");
-              doScan(false);
+              closeModal(mToken);
+              toast(t("missing.add_saved"), "ok");
+              if (isViewActive("missing", epoch)) doScan(false);
             } catch (e) {
-              toast(`保存失败：${e.message}`, "err");
+              toast(t("common.save_failed", { msg: e.message }), "err");
             }
           };
-        };
-      });
+        }
+      };
     } finally {
       if (scanBtn) {
         scanBtn.disabled = false;
-        scanBtn.innerHTML = `${icon("search", "ico-sm")} 扫描缺失`;
+        scanBtn.innerHTML = `${icon("search", "ico-sm")} ${escHtml(t("missing.scan_btn"))}`;
       }
     }
   }
@@ -287,25 +296,29 @@ export function renderMissingView(container) {
     try {
       const { job_id } = await api("/api/missing/online-lookup", { method: "POST" });
       const res = await runJob(job_id);
-      toast(`源站刷新完成：BetterRepack ${res.betterrepack}，KK Archive ${res.kkarchive}`, "ok");
-      doScan(false);
+      toast(t("missing.online_done", { br: res.betterrepack, ka: res.kkarchive }), "ok");
+      if (isViewActive("missing", epoch)) doScan(false);
     } catch (e) {
-      toast(`联网刷新失败：${e.message}`, "err");
+      toast(t("missing.online_fail", { msg: e.message }), "err");
     }
   };
   document.getElementById("ms-export-ids").onclick = () => {
     if (!lastRows.length) return;
-    const statusLabel = { missing: "缺失", kk_skipped: "仅限KK", disabled: "已禁用" };
+    const statusLabel = {
+      missing: t("gallery.st_missing"),
+      kk_skipped: t("gallery.st_kk_skipped"),
+      disabled: t("gallery.st_disabled"),
+    };
     openModal(`
-      <h3>导出缺失 ModID（共 ${lastRows.length} 项）</h3>
-      <p class="item-sub" style="margin-bottom:12px">将导出当前筛选条件下的全部缺失 / 不可用 Mod GUID。</p>
+      <h3>${escHtml(t("missing.export_title", { count: lastRows.length }))}</h3>
+      <p class="item-sub" style="margin-bottom:12px">${escHtml(t("missing.export_desc"))}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-        <button class="btn-primary" id="exp-txt" type="button">${icon("download", "ico-sm")} 下载 .txt（每行一个 GUID）</button>
-        <button class="btn-secondary" id="exp-csv" type="button">${icon("download", "ico-sm")} 下载 .csv（含引用卡数与样例）</button>
-        <button class="btn-ghost" id="exp-copy" type="button">${icon("copy", "ico-sm")} 一键复制全部 GUID</button>
+        <button class="btn-primary" id="exp-txt" type="button">${icon("download", "ico-sm")} ${escHtml(t("missing.export_txt"))}</button>
+        <button class="btn-secondary" id="exp-csv" type="button">${icon("download", "ico-sm")} ${escHtml(t("missing.export_csv"))}</button>
+        <button class="btn-ghost" id="exp-copy" type="button">${icon("copy", "ico-sm")} ${escHtml(t("missing.export_copy"))}</button>
       </div>
       <div style="text-align:right">
-        <button class="btn-ghost" id="exp-close" type="button">关闭</button>
+        <button class="btn-ghost" id="exp-close" type="button">${escHtml(t("common.close"))}</button>
       </div>
     `);
     const triggerDownload = (filename, content, mime) => {
@@ -321,18 +334,18 @@ export function renderMissingView(container) {
     };
     document.getElementById("exp-txt").onclick = () => {
       triggerDownload("missing_modids.txt", lastRows.map((r) => r.guid).join("\n"), "text/plain;charset=utf-8");
-      toast(`已导出 ${lastRows.length} 个 ModID (.txt)`, "ok");
+      toast(t("missing.export_txt_toast", { count: lastRows.length }), "ok");
     };
     document.getElementById("exp-csv").onclick = () => {
       const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const lines = ["GUID,引用卡数,状态,样例卡名"];
+      const lines = [t("missing.export_csv_header")];
       for (const r of lastRows) {
         lines.push([escCsv(r.guid), r.cards, escCsv(statusLabel[r.status] || r.status), escCsv((r.samples || []).join(" / "))].join(","));
       }
       triggerDownload("missing_modids.csv", "\ufeff" + lines.join("\n"), "text/csv;charset=utf-8");
-      toast(`已导出 ${lastRows.length} 条记录 (.csv)`, "ok");
+      toast(t("missing.export_csv_toast", { count: lastRows.length }), "ok");
     };
-    document.getElementById("exp-copy").onclick = () => copyText(lastRows.map((r) => r.guid).join("\n"), `全部 ${lastRows.length} 个 ModID`, toast);
+    document.getElementById("exp-copy").onclick = () => copyText(lastRows.map((r) => r.guid).join("\n"), t("missing.export_copy_label", { count: lastRows.length }), toast);
     document.getElementById("exp-close").onclick = closeModal;
   };
 
@@ -349,13 +362,15 @@ export function renderMissingView(container) {
       const okN = (res.downloaded || []).length;
       const failList = res.failed || [];
       lastDownloadReport = res;
-      toast(`下载完成：成功 ${okN}，失败 ${failList.length}`, failList.length && !okN ? "err" : "ok");
-      renderDownloadReport();
-      if (document.getElementById("ms-chara")) {
-        await doScan(true);
+      toast(t("missing.dl_done", { ok: okN, fail: failList.length }), failList.length && !okN ? "err" : "ok");
+      if (isViewActive("missing", epoch)) {
+        renderDownloadReport();
+        if (document.getElementById("ms-chara")) {
+          await doScan(true);
+        }
       }
     } catch (e) {
-      toast(`下载失败：${e.message}`, "err");
+      toast(t("missing.dl_fail", { msg: e.message }), "err");
     }
   };
 

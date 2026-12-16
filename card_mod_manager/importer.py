@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -14,9 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import diagnostics
 from .archives import ARCHIVE_EXTS, extract_archive
 from .author_matcher import authors_equivalent, cluster_authors, match_existing_author
-from .config import RUNTIME_DIR
+from .config import RUNTIME_DIR, resolve_bepinex_root, temp_root
 from .index_db import IndexDB
 from .parsers import (
     _sanitize_fallback_dir,
@@ -28,19 +31,24 @@ from .parsers import (
     resolve_author_folder,
     sanitize_folder_name,
 )
+from . import plugins as plugin_mgr
 from .safety import (
     ToolError,
     backup_and_quarantine,
+    backup_directory_filtered,
     content_hash,
+    detect_running_processes,
+    is_subpath,
     make_backup_session,
     safe_copy,
     safe_target,
+    write_backup_meta,
 )
 
 ProgressCB = Callable[[int, int, str], None]
 
-SKIP_DIR_TOKENS = ("/overlays/", "/materialeditor/", "/bepinex/")
-SKIP_EXTS = {".txt", ".md", ".pdf", ".doc", ".docx", ".dll", ".ini", ".cfg", ".xml", ".json", ".url", ".lnk"}
+SKIP_DIR_TOKENS = ("/overlays/", "/materialeditor/")
+SKIP_EXTS = {".txt", ".md", ".pdf", ".doc", ".docx", ".ini", ".cfg", ".xml", ".json", ".url", ".lnk"}
 
 
 @dataclass
@@ -320,13 +328,14 @@ def preview_import(
     cfg: dict[str, Any],
     db: IndexDB,
     progress_cb: ProgressCB | None = None,
+    preset_repo_url: str = "",
 ) -> dict[str, Any]:
     """拆包、扫描、识别、查重、版本对比与缺失 Mod 预估（纯只读预览）。"""
     _cleanup_expired_sessions()
     if not paths:
         raise ToolError("empty_input", "请先选择或拖入要导入的文件/压缩包/文件夹")
 
-    staging = tempfile.TemporaryDirectory(prefix="kks_cmm_imp_")
+    staging = tempfile.TemporaryDirectory(prefix="kks_desk_imp_", dir=str(temp_root()))
     staging_root = Path(staging.name)
 
     try:
@@ -421,11 +430,22 @@ def preview_import(
         def _preparse(cand: dict[str, Any]) -> dict[str, Any]:
             f: Path = cand["path"]
             rel = cand["rel_path"]
+            low = f.name.lower()
+            norm_rel = "/" + rel.replace("\\", "/").lower().lstrip("/")
+
+            if low.endswith((".dll", ".dll.disabled")):
+                pinfo = plugin_mgr.inspect_plugin_dll(f)
+                if not pinfo.get("is_pe"):
+                    return {"type": "skip", "cand": cand, "reason": "非有效 PE/DLL 插件文件"}
+                return {"type": "plugin", "cand": cand, "pinfo": pinfo}
+
+            if "/bepinex/" in norm_rel and not low.endswith((".zipmod", ".zipmod_", ".zipmod.xltd")):
+                return {"type": "bepinex_bundle", "cand": cand, "rel_path": rel}
+
             skip_reason = _should_skip_rel(rel, f.name)
             if skip_reason:
                 return {"type": "skip", "cand": cand, "reason": skip_reason}
 
-            low = f.name.lower()
             is_xltd = low.endswith(".zipmod.xltd")
             is_mod = low.endswith((".zipmod", ".zipmod_"))
             if is_xltd:
@@ -487,6 +507,35 @@ def preview_import(
         # Pass 2：同压缩包/同目录作者聚类推断（先直接归属包，再外层归属包）
         _infer_archive_authors(pre_results, author_maps, cfg)
 
+        # 收集同来源组的 BepInEx 附属文件，准备挂靠到同组首个插件条目
+        bep_bundles_by_origin: dict[str, list[dict[str, Any]]] = {}
+        plugin_origin_groups = {
+            pr["cand"]["origin_group"]
+            for pr in pre_results
+            if pr.get("type") == "plugin"
+        }
+        for pr in pre_results:
+            if pr.get("type") != "bepinex_bundle":
+                continue
+            cand = pr["cand"]
+            og = cand["origin_group"]
+            if og not in plugin_origin_groups:
+                skipped.append({"name": cand["path"].name, "origin": cand["origin_chain"], "reason": "BepInEx 附属文件（未发现对应插件 DLL）"})
+                continue
+            rel_norm = "/" + pr["rel_path"].replace("\\", "/").lstrip("/")
+            idx_b = rel_norm.lower().find("/bepinex/")
+            sub_rel = rel_norm[idx_b + len("/bepinex/") :] if idx_b >= 0 else pr["rel_path"].replace("\\", "/").lstrip("/")
+            bep_bundles_by_origin.setdefault(og, []).append({
+                "staging_path": str(cand["path"]),
+                "rel_path": sub_rel,
+                "skip_if_exists": sub_rel.lower().startswith("config/"),
+            })
+
+        bep_root = resolve_bepinex_root(cfg)
+        plugin_links = plugin_mgr.load_plugin_links()
+        plugin_catalog = plugin_mgr._load_catalog()
+        preset_slug, preset_norm_url = plugin_mgr.normalize_github_url(preset_repo_url, strict=False) if preset_repo_url else ("", "")
+
         items: list[dict[str, Any]] = []
         seen_batch_guids: dict[str, str] = {}
         seen_batch_shas: dict[str, str] = {}
@@ -496,8 +545,131 @@ def preview_import(
             f = cand["path"]
             ptype = pr["type"]
 
+            if ptype == "bepinex_bundle":
+                continue
+
             if ptype == "skip":
                 skipped.append({"name": f.name, "origin": cand["origin_chain"], "reason": pr["reason"]})
+                continue
+
+            if ptype == "plugin":
+                pinfo = pr["pinfo"]
+                # 若源文件不在 staging_root 内（如单文件上传或 GitHub 下载临时文件），拷入 staging_root 以确保 apply_import 时仍存在
+                staged_f = f
+                if not is_subpath(f, staging_root):
+                    stage_dir = staging_root / "plugins_stage" / uuid.uuid4().hex[:8]
+                    stage_dir.mkdir(parents=True, exist_ok=True)
+                    staged_f = stage_dir / f.name
+                    shutil.copy2(f, staged_f)
+
+                rel_posix = cand["rel_path"].replace("\\", "/").lstrip("/")
+                rel_low = rel_posix.lower()
+                if "/bepinex/" in ("/" + rel_low):
+                    idx_b = ("/" + rel_low).find("/bepinex/")
+                    plugin_rel = rel_posix[idx_b + len("/bepinex/") - 1 :].lstrip("/")
+                elif rel_low.startswith(("plugins/", "patchers/")):
+                    plugin_rel = rel_posix
+                else:
+                    hit_rel = plugin_mgr._find_existing_dll_rel(bep_root, f.name) if (bep_root and bep_root.is_dir()) else ""
+                    plugin_rel = hit_rel or f"plugins/{f.name}"
+
+                if preset_norm_url:
+                    repo_slug, repo_url, repo_source = preset_slug, preset_norm_url, "preset"
+                else:
+                    repo_slug, repo_url, repo_source = plugin_mgr.resolve_plugin_repo(
+                        plugin_rel,
+                        f.name,
+                        embedded_slug=pinfo.get("embedded_repo_slug") or "",
+                        links=plugin_links,
+                        catalog=plugin_catalog,
+                    )
+
+                new_ver = pinfo.get("version") or ""
+                existing_ver = ""
+                existing_path_str = ""
+                status = "import"
+                selected = True
+                is_downgrade = False
+                will_replace = False
+                conflict_info = None
+                reason = f"新插件入库 → {plugin_rel}"
+
+                if bep_root and bep_root.is_dir():
+                    cand_dst = bep_root / plugin_rel
+                    if not cand_dst.is_file() and cand_dst.suffix.lower() == ".dll":
+                        dis = cand_dst.with_name(cand_dst.name + ".disabled")
+                        if dis.is_file():
+                            cand_dst = dis
+                    if cand_dst.is_file():
+                        existing_path_str = str(cand_dst)
+                        old_info = plugin_mgr.inspect_plugin_dll(cand_dst)
+                        existing_ver = old_info.get("version") or ""
+                        same_sz = old_info.get("size") == pinfo.get("size")
+                        same_hash = False
+                        if same_sz:
+                            try:
+                                same_hash = content_hash(staged_f) == content_hash(cand_dst)
+                            except OSError:
+                                same_hash = False
+                        if same_hash:
+                            status = "duplicate"
+                            selected = False
+                            reason = f"本地已存在完全相同的插件（{plugin_rel}）"
+                        else:
+                            cmp_res = compare_versions(new_ver, existing_ver) if (new_ver and existing_ver) else "changed"
+                            if cmp_res == "downgrade":
+                                status = "version_conflict"
+                                selected = False
+                                is_downgrade = True
+                                reason = f"包内版本较旧（{existing_ver} → {new_ver}），默认防降级保护"
+                                conflict_info = {
+                                    "existing_path": existing_path_str,
+                                    "existing_version": existing_ver,
+                                    "new_version": new_ver,
+                                    "cmp": "downgrade",
+                                }
+                            else:
+                                will_replace = True
+                                ver_note = f"{existing_ver or '未知'} → {new_ver or '未知'}"
+                                reason = f"将先备份 BepInEx 再更新替换（{ver_note}）"
+
+                bundles = bep_bundles_by_origin.pop(cand["origin_group"], [])
+                items.append({
+                    "id": uuid.uuid4().hex[:10],
+                    "kind": "plugin",
+                    "name": f.name,
+                    "display_name": pinfo.get("display_name") or f.name,
+                    "staging_path": str(staged_f),
+                    "origin": cand["origin_chain"],
+                    "origin_group": cand["origin_group"],
+                    "origin_label": cand["origin_label"],
+                    "origin_kind": cand["origin_kind"],
+                    "rel_path": cand["rel_path"],
+                    "size": pinfo.get("size") or f.stat().st_size,
+                    "status": status,
+                    "selected": selected,
+                    "reason": reason,
+                    "folder": plugin_rel,
+                    "plugin_rel_path": plugin_rel,
+                    "repo_slug": repo_slug,
+                    "repo_url": repo_url,
+                    "repo_source": repo_source,
+                    "author": pinfo.get("company") or "",
+                    "author_source": "plugin",
+                    "inferred_from": "",
+                    "author_matched_existing": False,
+                    "guid": "",
+                    "version": new_ver,
+                    "existing_version": existing_ver,
+                    "existing_path": existing_path_str,
+                    "is_downgrade": is_downgrade,
+                    "will_replace": will_replace,
+                    "conflict": conflict_info,
+                    "bundle_files": bundles,
+                    "mod_count": 0,
+                    "missing_mods": [],
+                    "missing_count": 0,
+                })
                 continue
 
             if ptype == "xltd_err":
@@ -754,6 +926,7 @@ def preview_import(
             "chara_m": sum(1 for it in items if it["kind"] == "chara_m"),
             "coordinate": sum(1 for it in items if it["kind"] == "coordinate"),
             "scene": sum(1 for it in items if it["kind"] == "scene"),
+            "plugin": sum(1 for it in items if it["kind"] == "plugin"),
             "conflicts": sum(1 for it in items if it["status"] == "version_conflict"),
             "duplicates": sum(1 for it in items if it["status"] in ("duplicate", "dup_in_batch")),
             "errors": sum(1 for it in items if it["status"] == "error"),
@@ -808,39 +981,148 @@ def apply_import(
         raise ToolError("session_expired", "导入预览会话已过期，请重新拖入文件预览")
 
     dec_map = {str(d["id"]): d for d in decisions}
-    selected_items: list[tuple[dict[str, Any], str]] = []
+    selected_items: list[tuple[dict[str, Any], str, dict[str, Any] | None]] = []
     fallback_dir = _sanitize_fallback_dir(cfg.get("authors", {}).get("fallback_dir", "_未分类"))
     for it in sess.items:
         d = dec_map.get(it["id"])
         sel = bool(d.get("selected", it["selected"])) if d is not None else bool(it["selected"])
         if not sel or it["status"] == "error":
             continue
+        if it["kind"] == "plugin":
+            raw_rel = ((d.get("plugin_rel_path") if d else None) or it.get("plugin_rel_path") or f"plugins/{it['name']}").strip()
+            selected_items.append((it, raw_rel.replace("\\", "/").lstrip("/"), d))
+            continue
         raw_folder = ((d.get("folder") if d else None) or it["folder"] or "").strip()
         if not raw_folder or raw_folder == fallback_dir:
             folder = fallback_dir
         else:
             folder = sanitize_folder_name(raw_folder)
-        selected_items.append((it, folder))
+        selected_items.append((it, folder, d))
 
     if not selected_items:
         raise ToolError("nothing_selected", "没有勾选任何待导入项")
 
     backup_root = Path(cfg["paths"]["backup_root"])
-    has_conflict = any(it["status"] == "version_conflict" for it, _ in selected_items)
+    has_conflict = any(it["status"] == "version_conflict" and it["kind"] != "plugin" for it, _, _ in selected_items)
     backup_session = make_backup_session("import_upgrade" if has_conflict else "import", backup_root) if has_conflict else None
 
     reserved: set[Path] = set()
     imported: list[dict[str, Any]] = []
     upgraded: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    skipped_downgrades: list[dict[str, Any]] = []
+    bound_links: list[dict[str, Any]] = []
+    plugin_backup_session = ""
+
+    plugin_entries = [(it, folder, d) for it, folder, d in selected_items if it["kind"] == "plugin"]
+    if plugin_entries:
+        bep_root = resolve_bepinex_root(cfg)
+        if not bep_root or not bep_root.is_dir():
+            raise ToolError("bepinex_missing", "未配置或未找到 BepInEx 目录，无法导入插件")
+        danger = cfg.get("danger") or {}
+        p_cfg = cfg.get("plugins") or {}
+        if not danger.get("skip_game_process_check"):
+            running = detect_running_processes(p_cfg.get("game_processes") or [])
+            if running:
+                raise ToolError("game_running", f"检测到游戏正在运行（{', '.join(running)}），请先关闭游戏再导入插件")
+
+        needs_bep_backup = False
+        for _it, rel_s, _d in plugin_entries:
+            dst_probe = bep_root / rel_s
+            if dst_probe.exists() or (dst_probe.suffix.lower() == ".dll" and dst_probe.with_name(dst_probe.name + ".disabled").exists()):
+                needs_bep_backup = True
+                break
+        if needs_bep_backup and not danger.get("skip_pre_update_backup"):
+            psess = make_backup_session(
+                "bepinex_import",
+                backup_root,
+                meta={"kind": "bepinex_snapshot", "summary": "导入替换插件前的 BepInEx 备份"},
+            )
+            plugin_backup_session = str(psess)
+            bstats = backup_directory_filtered(
+                bep_root,
+                psess / "BepInEx",
+                p_cfg.get("bepinex_backup_excludes") or [],
+                progress_cb=progress_cb,
+            )
+            write_backup_meta(
+                psess,
+                {
+                    "tag": "bepinex_import",
+                    "kind": "bepinex_snapshot",
+                    "summary": "导入替换插件前的 BepInEx 备份",
+                    "backup_stats": bstats,
+                },
+            )
 
     total = len(selected_items)
     try:
-        for idx, (it, folder) in enumerate(selected_items, 1):
+        for idx, (it, folder, dec) in enumerate(selected_items, 1):
             src = Path(it["staging_path"])
             if progress_cb:
                 progress_cb(idx, total, f"导入 {idx}/{total}：{it['name']}")
             try:
+                if it["kind"] == "plugin":
+                    bep_root = resolve_bepinex_root(cfg)
+                    assert bep_root is not None
+                    if not folder or ".." in Path(folder).parts:
+                        raise ToolError("invalid_path", f"非法插件相对路径：{folder}")
+                    dst = bep_root / folder
+                    if not is_subpath(dst, bep_root):
+                        raise ToolError("invalid_path", f"插件路径越界：{folder}")
+
+                    if not dst.exists() and dst.suffix.lower() == ".dll":
+                        dis = dst.with_name(dst.name + ".disabled")
+                        if dis.exists():
+                            dst = dis
+
+                    danger = cfg.get("danger") or {}
+                    if dst.is_file() and not danger.get("allow_plugin_downgrade"):
+                        old_v = plugin_mgr.inspect_plugin_dll(dst).get("version") or ""
+                        new_v = it.get("version") or ""
+                        if old_v and new_v and compare_versions(new_v, old_v) == "downgrade":
+                            skipped_downgrades.append({
+                                "name": it["name"],
+                                "rel_path": folder,
+                                "existing_version": old_v,
+                                "incoming_version": new_v,
+                            })
+                            continue
+
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+                    if dst.stat().st_size != src.stat().st_size:
+                        raise ToolError("copy_size_mismatch", f"插件写入校验失败：{folder}")
+
+                    for bf in it.get("bundle_files") or []:
+                        b_src = Path(bf["staging_path"])
+                        b_rel = str(bf["rel_path"]).replace("\\", "/").lstrip("/")
+                        if not b_rel or ".." in Path(b_rel).parts or not b_src.is_file():
+                            continue
+                        b_dst = bep_root / b_rel
+                        if not is_subpath(b_dst, bep_root):
+                            continue
+                        if bf.get("skip_if_exists") and b_dst.exists():
+                            continue
+                        b_dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(b_src, b_dst)
+
+                    raw_repo = ((dec.get("repo_url") if dec else None) if dec and "repo_url" in dec else it.get("repo_url")) or ""
+                    raw_repo = str(raw_repo).strip()
+                    if raw_repo:
+                        link_res = plugin_mgr.set_plugin_repo_link(folder, raw_repo, scope="rel_path")
+                        bound_links.append(link_res)
+
+                    imported.append({
+                        "kind": "plugin",
+                        "name": it["name"],
+                        "folder": folder,
+                        "destination": str(dst),
+                        "repo_url": raw_repo,
+                        "upgraded": bool(it.get("will_replace")),
+                    })
+                    continue
+
                 if it["status"] == "version_conflict" and it.get("conflict"):
                     assert backup_session is not None
                     old_path = Path(it["conflict"]["existing_path"])
@@ -873,7 +1155,7 @@ def apply_import(
             except Exception as e:
                 failed.append({"name": it["name"], "error": str(e)})
 
-        rep_dir = backup_session if backup_session else (RUNTIME_DIR / "reports")
+        rep_dir = backup_session if backup_session else (Path(plugin_backup_session) if plugin_backup_session else (RUNTIME_DIR / "reports"))
         rep_dir.mkdir(parents=True, exist_ok=True)
         report_path = safe_target(rep_dir, f"import_{session_id}.json")
         report_payload = {
@@ -881,11 +1163,30 @@ def apply_import(
             "imported_count": len(imported),
             "upgraded_count": len(upgraded),
             "failed_count": len(failed),
+            "skipped_downgrades": skipped_downgrades,
+            "bound_links": bound_links,
             "imported": imported,
             "upgraded": upgraded,
             "failed": failed,
         }
         report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        return {**report_payload, "report_path": str(report_path), "backup_session": str(backup_session) if backup_session else ""}
+        diagnostics.log_event(
+            "importer",
+            logging.WARNING if failed else logging.INFO,
+            f"导入执行完成：入库 {len(imported)}，升级 {len(upgraded)}，失败 {len(failed)}",
+            extra={
+                "session_id": session_id,
+                "imported": len(imported),
+                "upgraded": len(upgraded),
+                "failed": len(failed),
+                "skipped_downgrades": len(skipped_downgrades),
+            },
+        )
+        return {
+            **report_payload,
+            "report_path": str(report_path),
+            "backup_session": str(backup_session) if backup_session else "",
+            "plugin_backup_session": plugin_backup_session,
+        }
     finally:
         discard_session(session_id)

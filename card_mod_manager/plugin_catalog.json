@@ -1,0 +1,199 @@
+{
+  "version": 2,
+  "repo_aliases": {
+    "deathweasel1337/kk_plugins": "IllusionMods/KK_Plugins",
+    "illusionmods/kkapi": "IllusionMods/IllusionModdingAPI",
+    "manlymarco/kk_overlaymods": "ManlyMarco/Illusion-Overlay-Mods",
+    "manlymarco/clothingstatemenu": "ManlyMarco/Illusion_ClothingStateMenu",
+    "animal42069/betterpenetration": "IllusionMods/BetterPenetration",
+    "illusionmods/kk_abmx": "ManlyMarco/KKABMX"
+  },
+  "repos": {
+    "IllusionMods/BepisPlugins": {
+      "name": "BepisPlugins",
+      "description": "Core Illusion plugin suite (Sideloader, ExtensibleSaveFormat, ColorCorrector, etc.)"
+    },
+    "IllusionMods/KK_Plugins": {
+      "name": "KK_Plugins",
+      "description": "IllusionMods KKS/KK plugin collection (MaterialEditor, HairAccessoryCustomizer, PoseFolders, etc.)",
+      "version_scheme": "bundle"
+    },
+    "IllusionMods/IllusionFixes": {
+      "name": "IllusionFixes",
+      "description": "Bug fixes & stability patches for Illusion games"
+    },
+    "IllusionMods/IllusionModdingAPI": {
+      "name": "Modding API (KKSAPI)",
+      "description": "Core modding API for KKS"
+    },
+    "IllusionMods/KeelPlugins": {
+      "name": "KeelPlugins",
+      "description": "Studio & maker quality-of-life plugins (TitleShortcuts, MakerBrowser, etc.)",
+      "version_scheme": "date_bundle"
+    },
+    "IllusionMods/HSPlugins": {
+      "name": "HSPlugins (KKSPE/KKSUS)",
+      "description": "Pose Editor (KKSPE), Uncensor Selector & Studio tools",
+      "version_scheme": "bundle"
+    },
+    "IllusionMods/VideoExport": {
+      "name": "VideoExport",
+      "description": "Studio video/image sequence exporter"
+    },
+    "IllusionMods/AnimationLoader": {
+      "name": "AnimationLoader",
+      "description": "Custom animation loader"
+    },
+    "IllusionMods/BepInEx.GraphicsSettings": {
+      "name": "BepInEx.GraphicsSettings",
+      "description": "Graphics quality settings plugin"
+    },
+    "IllusionMods/IllusionLaunchers": {
+      "name": "IllusionLaunchers",
+      "description": "InitSetting launcher"
+    },
+    "ManlyMarco/KKABMX": {
+      "name": "ABMX (BonemodX)",
+      "description": "Advanced Bone Mod eXtended"
+    },
+    "ManlyMarco/Illusion-Overlay-Mods": {
+      "name": "Overlay Mods",
+      "description": "Body/Eye/Clothes overlay textures"
+    },
+    "ManlyMarco/Illusion_ClothingStateMenu": {
+      "name": "ClothingStateMenu",
+      "description": "Quick clothing state menu"
+    },
+    "ManlyMarco/FPSCounter": {
+      "name": "FPSCounter",
+      "description": "Plugin profiler & FPS counter"
+    },
+    "ManlyMarco/QuickAccessBox": {
+      "name": "QuickAccessBox",
+      "description": "Studio quick item search"
+    },
+    "ManlyMarco/Illusion_SkinEffects": {
+      "name": "SkinEffects",
+      "description": "Character skin effects"
+    },
+    "ManlyMarco/KoikatuGameplayMods": {
+      "name": "KoikatuGameplayMods",
+      "description": "Gameplay enhancements"
+    },
+    "ManlyMarco/RuntimeUnityEditor": {
+      "name": "RuntimeUnityEditor",
+      "description": "In-game Unity inspector"
+    },
+    "BepInEx/BepInEx.ConfigurationManager": {
+      "name": "ConfigurationManager",
+      "description": "F1 plugin settings UI"
+    },
+    "BepInEx/BepInEx.Utility": {
+      "name": "BepInEx.Utility",
+      "description": "BepInEx utility plugins",
+      "version_scheme": "per_asset"
+    },
+    "BepInEx/BepInEx.MessageCenter": {
+      "name": "BepInEx.MessageCenter",
+      "description": "On-screen BepInEx toast notifications"
+    },
+    "bbepis/XUnity.AutoTranslator": {
+      "name": "XUnity.AutoTranslator",
+      "description": "Automatic in-game translation plugin"
+    },
+    "IllusionMods/BetterPenetration": {
+      "name": "BetterPenetration",
+      "description": "Improved H-scene physics"
+    },
+    "GeBo1/GeBoPlugins": {
+      "name": "GeBoPlugins",
+      "description": "GeBo community translation & utility plugins",
+      "version_scheme": "per_asset"
+    },
+    "IllusionMods/TranslationTools": {
+      "name": "TranslationTools",
+      "description": "Illusion translation tools",
+      "version_scheme": "per_asset"
+    },
+    "Mantas-2155X/KKS_BetterAA": {
+      "name": "KKS_BetterAA",
+      "description": "Anti-aliasing plugin"
+    },
+    "Mantas-2155X/KKS_BetterSceneLoader": {
+      "name": "KKS_BetterSceneLoader",
+      "description": "Improved Studio scene browser"
+    },
+    "Mantas-2155X/KKS_StudioObjectMoveHotkeys": {
+      "name": "StudioObjectMoveHotkeys",
+      "description": "Studio hotkeys"
+    },
+    "jim60105/KK": {
+      "name": "jim60105 KK/KKS Plugins",
+      "description": "Timeline/Studio community plugins"
+    },
+    "IllusionMods/DragAndDrop": {
+      "name": "DragAndDrop",
+      "description": "Drag and drop cards/scenes"
+    },
+    "IllusionMods/KKS_VR": {
+      "name": "KKS_VR",
+      "description": "VR support for KKS"
+    },
+    "DeathWeasel1337/KK_Plugins": {
+      "name": "KK_Plugins (Legacy)",
+      "description": "Legacy repo alias"
+    }
+  },
+  "dir_rules": {
+    "bepisplugins": "IllusionMods/BepisPlugins",
+    "kks_plugins": "IllusionMods/KK_Plugins",
+    "kk_plugins": "IllusionMods/KK_Plugins",
+    "illusionfixes": "IllusionMods/IllusionFixes",
+    "keelplugins": "IllusionMods/KeelPlugins",
+    "xunity.autotranslator": "bbepis/XUnity.AutoTranslator",
+    "xunity.resourceredirector": "bbepis/XUnity.AutoTranslator",
+    "runtimeunityeditor": "ManlyMarco/RuntimeUnityEditor",
+    "configurationmanager": "BepInEx/BepInEx.ConfigurationManager"
+  },
+  "file_rules": {
+    "kksapi.dll": "IllusionMods/IllusionModdingAPI",
+    "kks_abmx.dll": "ManlyMarco/KKABMX",
+    "abmx.dll": "ManlyMarco/KKABMX",
+    "kks_overlaymods.dll": "ManlyMarco/Illusion-Overlay-Mods",
+    "kks_materialeditor.dll": "IllusionMods/KK_Plugins",
+    "kks_sideloader.dll": "IllusionMods/BepisPlugins",
+    "kks_extensiblesaveformat.dll": "IllusionMods/BepisPlugins",
+    "kks_extensiblesaveformat_patcher.dll": "IllusionMods/BepisPlugins",
+    "kks_colorcorrector.dll": "IllusionMods/BepisPlugins",
+    "kks_bgmloader.dll": "IllusionMods/BepisPlugins",
+    "kks_configurationmanager.dll": "BepInEx/BepInEx.ConfigurationManager",
+    "configurationmanager.dll": "BepInEx/BepInEx.ConfigurationManager",
+    "fpscounter.dll": "ManlyMarco/FPSCounter",
+    "kks_quickaccessbox.dll": "ManlyMarco/QuickAccessBox",
+    "kks_clothingstatemenu.dll": "ManlyMarco/Illusion_ClothingStateMenu",
+    "kks_skineffects.dll": "ManlyMarco/Illusion_SkinEffects",
+    "kks_videoexport.dll": "IllusionMods/VideoExport",
+    "videoexport.dll": "IllusionMods/VideoExport",
+    "kkspe.dll": "IllusionMods/HSPlugins",
+    "kksus.dll": "IllusionMods/HSPlugins",
+    "kks_betterpenetration.dll": "IllusionMods/BetterPenetration",
+    "kks_draganddrop.dll": "IllusionMods/DragAndDrop",
+    "kks_animationloader.dll": "IllusionMods/AnimationLoader",
+    "bepinex.graphicssettings.dll": "IllusionMods/BepInEx.GraphicsSettings",
+    "bepinex.messagecenter.dll": "BepInEx/BepInEx.MessageCenter"
+  },
+  "prefix_rules": [
+    {
+      "prefix": "xunity.",
+      "repo": "bbepis/XUnity.AutoTranslator"
+    },
+    {
+      "prefix": "kks_fix_",
+      "repo": "IllusionMods/IllusionFixes"
+    },
+    {
+      "prefix": "fix_",
+      "repo": "IllusionMods/IllusionFixes"
+    }
+  ]
+}

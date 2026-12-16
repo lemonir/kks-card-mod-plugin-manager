@@ -1,34 +1,32 @@
-import { api, closeModal, escHtml, humanSize, openModal, runJob, state, toast } from "/web/app.js";
+import { api, closeModal, escHtml, getViewSession, humanSize, isViewActive, openModal, runJob, state, toast } from "/web/app.js";
 import { attachEditorialCombobox, closeEditorialCombobox, copyText, getBackupRoot, renderChapterHeader } from "/web/editorial.js";
+import { t } from "/web/i18n/index.js";
 import { icon } from "/web/icons.js";
 
 let tab = "organize";
 
-// 按作者整理状态持久化
 let orgKind = "zipmods";
 let orgMode = "move";
 let orgSrc = "";
 let orgDst = "";
-let orgScope = "root_only"; // root_only | root_and_unclassified | all_subdirs
+let orgScope = "root_only";
 let orgMoveUnclassified = false;
 let orgPlan = null;
-let orgSelected = new Set(); // 已勾选准备执行的 source 路径
-let orgUnclassSelected = new Set(); // 未标明作者 tab 已勾选的 source 路径
+let orgSelected = new Set();
+let orgUnclassSelected = new Set();
 let orgUcAuthorVal = "";
-let orgViewTab = "place"; // place | unclassified
+let orgViewTab = "place";
 let orgPage = 1;
 let orgQuery = "";
 const ORG_PAGE_SIZE = 50;
 
-// 去重状态持久化
 let ddScope = "mods";
 let ddStrategy = "content_hash";
 let dedupPlan = null;
 let ddPage = 1;
 let ddPageSize = 20;
-let ddFilter = "all"; // all | diff_ver | same_ver | enabled | suspect
+let ddFilter = "all";
 let ddQuery = "";
-// groupIndex -> { enabled: bool, keep: string }
 let ddSelections = [];
 
 function formatVersion(v) {
@@ -51,11 +49,11 @@ function openCardPreviewModal({ path, title, subtitle = "" }) {
   openModal(`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
       <h3 style="margin:0;font-size:16px;word-break:break-all">${escHtml(title || path)}</h3>
-      <button class="btn-ghost" id="card-zoom-close" type="button">${icon("close", "ico-sm")} 关闭</button>
+      <button class="btn-ghost" id="card-zoom-close" type="button">${icon("close", "ico-sm")} ${escHtml(t("common.close"))}</button>
     </div>
     <img class="card-zoom-img" src="${src}" alt="${escHtml(title || "card")}" />
     ${subtitle ? `<div class="item-sub" style="margin-bottom:6px">${escHtml(subtitle)}</div>` : ""}
-    <div class="item-sub" style="word-break:break-all">路径：<code>${escHtml(path)}</code></div>
+    <div class="item-sub" style="word-break:break-all">${escHtml(t("organize.card_path", { path }))}</div>
   `);
   document.getElementById("card-zoom-close").onclick = closeModal;
 }
@@ -67,16 +65,16 @@ export function renderOrganizeView(container) {
 
   const headerHtml = renderChapterHeader({
     num: "03",
-    eyebrow: "CURATION & DEDUP",
-    title: "整理与去重",
-    subtitle: "按作者安全归档（zipmod 同库强制 move）及重复 / GUID 冲突安全隔离。",
+    eyebrow: t("view.organize.eyebrow"),
+    title: t("view.organize.title"),
+    subtitle: t("view.organize.sub"),
   });
 
   container.innerHTML = `
     ${headerHtml}
     <div class="ed-tabs">
-      <button class="ed-tab ${tab === "organize" ? "active" : ""}" data-tab="organize" type="button">${icon("folder", "ico-sm")} 按作者归档整理</button>
-      <button class="ed-tab ${tab === "dedup" ? "active" : ""}" data-tab="dedup" type="button">${icon("layers", "ico-sm")} 重复与冲突清理</button>
+      <button class="ed-tab ${tab === "organize" ? "active" : ""}" data-tab="organize" type="button">${icon("folder", "ico-sm")} ${escHtml(t("organize.tab_organize"))}</button>
+      <button class="ed-tab ${tab === "dedup" ? "active" : ""}" data-tab="dedup" type="button">${icon("layers", "ico-sm")} ${escHtml(t("organize.tab_dedup"))}</button>
     </div>
     <div id="org-body"></div>
   `;
@@ -101,48 +99,48 @@ function renderOrganizeTab(body, pc) {
     <div class="editorial-panel" style="margin-bottom:14px">
       <div class="toolbar" style="margin-bottom:10px">
         <select id="org-kind">
-          <option value="zipmods" ${orgKind === "zipmods" ? "selected" : ""}>zipmod（mods/MyMods/chara）</option>
-          <option value="chara_f" ${orgKind === "chara_f" ? "selected" : ""}>女角色卡（female）</option>
-          <option value="chara_m" ${orgKind === "chara_m" ? "selected" : ""}>男角色卡（male）</option>
-          <option value="coordinate" ${orgKind === "coordinate" ? "selected" : ""}>服装卡（coordinate）</option>
+          <option value="zipmods" ${orgKind === "zipmods" ? "selected" : ""}>${escHtml(t("organize.kind_zipmods"))}</option>
+          <option value="chara_f" ${orgKind === "chara_f" ? "selected" : ""}>${escHtml(t("organize.kind_chara_f"))}</option>
+          <option value="chara_m" ${orgKind === "chara_m" ? "selected" : ""}>${escHtml(t("organize.kind_chara_m"))}</option>
+          <option value="coordinate" ${orgKind === "coordinate" ? "selected" : ""}>${escHtml(t("organize.kind_coord"))}</option>
         </select>
         <select id="org-mode">
-          <option value="move" ${orgMode === "move" ? "selected" : ""}>move（移动，先备份）</option>
-          <option value="copy" ${orgMode === "copy" ? "selected" : ""}>copy（复制，源保留）</option>
+          <option value="move" ${orgMode === "move" ? "selected" : ""}>${escHtml(t("organize.mode_move"))}</option>
+          <option value="copy" ${orgMode === "copy" ? "selected" : ""}>${escHtml(t("organize.mode_copy"))}</option>
         </select>
         <select id="org-scope">
-          <option value="root_only" ${orgScope === "root_only" ? "selected" : ""}>仅整理根目录散落文件（推荐 · 保护已有文件夹）</option>
-          <option value="root_and_unclassified" ${orgScope === "root_and_unclassified" ? "selected" : ""}>根目录 + _未分类 内的直属文件</option>
-          <option value="all_subdirs" ${orgScope === "all_subdirs" ? "selected" : ""}>递归全部子目录（谨慎 · 会移动子文件夹内文件）</option>
+          <option value="root_only" ${orgScope === "root_only" ? "selected" : ""}>${escHtml(t("organize.scope_root"))}</option>
+          <option value="root_and_unclassified" ${orgScope === "root_and_unclassified" ? "selected" : ""}>${escHtml(t("organize.scope_root_unclass"))}</option>
+          <option value="all_subdirs" ${orgScope === "all_subdirs" ? "selected" : ""}>${escHtml(t("organize.scope_all"))}</option>
         </select>
-        <span class="badge b-amber" id="org-redline">${icon("shield", "ico-sm")} zipmod 同库强制使用 move（防双 GUID）</span>
+        <span class="badge b-amber" id="org-redline">${icon("shield", "ico-sm")} ${escHtml(t("organize.redline_move"))}</span>
       </div>
 
       <div class="toolbar" style="margin-bottom:10px">
         <label style="font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer">
           <input type="checkbox" id="org-move-unclass" ${orgMoveUnclassified ? "checked" : ""} />
-          <span>将未标明作者的文件移入 <code>_未分类</code>（默认跳过不动，保护原位置）</span>
+          <span>${escHtml(t("organize.move_unclass"))}</span>
         </label>
       </div>
 
       <div id="org-scope-warn" class="editorial-callout is-amber ${orgScope === "all_subdirs" ? "" : "hidden"}">
-        ${icon("warning", "ico-sm")} 已选择「递归全部子目录」：将会扫描你手动分类的文件夹并重新按卡内作者归档（已自动跳过 <code>_autosave</code>）。建议先预览后，在下方按来源目录取消不想动的文件夹。
+        ${icon("warning", "ico-sm")} ${escHtml(t("organize.scope_all_warn"))}
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <div>
-          <div class="item-sub" style="margin-bottom:3px">源目录</div>
-          <div style="display:flex;gap:6px"><input id="org-src" style="flex:1" value="${escHtml(orgSrc)}" /><button class="btn-ghost" id="org-pick-src" type="button">浏览</button></div>
+          <div class="item-sub" style="margin-bottom:3px">${escHtml(t("organize.src_dir"))}</div>
+          <div style="display:flex;gap:6px"><input id="org-src" style="flex:1" value="${escHtml(orgSrc)}" /><button class="btn-ghost" id="org-pick-src" type="button">${escHtml(t("common.browse"))}</button></div>
         </div>
         <div>
-          <div class="item-sub" style="margin-bottom:3px">目标库目录</div>
-          <div style="display:flex;gap:6px"><input id="org-dst" style="flex:1" value="${escHtml(orgDst)}" /><button class="btn-ghost" id="org-pick-dst" type="button">浏览</button></div>
+          <div class="item-sub" style="margin-bottom:3px">${escHtml(t("organize.dst_dir"))}</div>
+          <div style="display:flex;gap:6px"><input id="org-dst" style="flex:1" value="${escHtml(orgDst)}" /><button class="btn-ghost" id="org-pick-dst" type="button">${escHtml(t("common.browse"))}</button></div>
         </div>
       </div>
 
       <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
-        <button class="btn-secondary" id="org-preview" type="button">${icon("search", "ico-sm")} 预览整理计划</button>
-        <button class="btn-primary" id="org-apply" type="button" ${orgSelected.size ? "" : "disabled"}>${icon("check", "ico-sm")} 确认执行 (${orgSelected.size} 项)</button>
+        <button class="btn-secondary" id="org-preview" type="button">${icon("search", "ico-sm")} ${escHtml(t("organize.preview_btn"))}</button>
+        <button class="btn-primary" id="org-apply" type="button" ${orgSelected.size ? "" : "disabled"}>${icon("check", "ico-sm")} ${escHtml(t("organize.apply_btn", { count: orgSelected.size }))}</button>
       </div>
     </div>
     <div id="org-result"></div>
@@ -175,11 +173,13 @@ function renderOrganizeTab(body, pc) {
     const applyBtn = document.getElementById("org-apply");
     if (!applyBtn) return;
     applyBtn.disabled = orgSelected.size === 0;
-    applyBtn.innerHTML = `${icon("check", "ico-sm")} 确认执行 (${orgSelected.size} 项)`;
+    applyBtn.innerHTML = `${icon("check", "ico-sm")} ${escHtml(t("organize.apply_btn", { count: orgSelected.size }))}`;
   }
 
   function renderPlanResult() {
+    if (!isViewActive("organize")) return;
     const resEl = document.getElementById("org-result");
+    if (!resEl) return;
     if (!orgPlan) {
       resEl.innerHTML = "";
       orgSelected.clear();
@@ -195,8 +195,8 @@ function renderOrganizeTab(body, pc) {
 
     const viewSwitchHtml = isCardKind && allUnclass.length ? `
       <div class="ed-tabs" style="margin-bottom:8px">
-        <button class="ed-tab ${orgViewTab === "place" ? "active" : ""}" data-org-view="place" type="button">拟归档 (${allPlace.length})</button>
-        <button class="ed-tab ${orgViewTab === "unclassified" ? "active" : ""}" data-org-view="unclassified" type="button">未标明作者·已跳过 (${allUnclass.length})</button>
+        <button class="ed-tab ${orgViewTab === "place" ? "active" : ""}" data-org-view="place" type="button">${escHtml(t("organize.tab_place", { count: allPlace.length }))}</button>
+        <button class="ed-tab ${orgViewTab === "unclassified" ? "active" : ""}" data-org-view="unclassified" type="button">${escHtml(t("organize.tab_unclass", { count: allUnclass.length }))}</button>
       </div>
     ` : "";
 
@@ -204,12 +204,16 @@ function renderOrganizeTab(body, pc) {
       <div class="sticky-toolbar">
         <div class="toolbar">
           <div class="item-sub mono-num" id="org-plan-stats">
-            共扫描 <b>${orgPlan.total}</b> 项：拟归档 <b>${orgPlan.to_place}</b> 项（已选 <b id="org-sel-num">${orgSelected.size}</b> 项）·
-            已在位 ${orgPlan.in_place} ·
-            未标明作者已跳过 ${orgPlan.skipped_unclassified || 0} ·
-            坏包 ${orgPlan.unparsable}
+            ${escHtml(t("organize.plan_stats", {
+              total: orgPlan.total,
+              toPlace: orgPlan.to_place,
+              selected: orgSelected.size,
+              inPlace: orgPlan.in_place,
+              skipped: orgPlan.skipped_unclassified || 0,
+              bad: orgPlan.unparsable,
+            }))}
           </div>
-          <input id="org-filter-q" data-global-search placeholder="筛选文件名 / 原位置 / 作者… (按 / 聚焦)" value="${escHtml(orgQuery)}" style="margin-left:auto;width:240px" />
+          <input id="org-filter-q" data-global-search placeholder="${escHtml(t("organize.filter_placeholder"))}" value="${escHtml(orgQuery)}" style="margin-left:auto;width:240px" />
         </div>
         ${viewSwitchHtml}
       </div>
@@ -236,8 +240,17 @@ function renderOrganizeTab(body, pc) {
       const reg = document.getElementById("org-table-region");
       if (!reg) return;
       updateApplyBtn();
-      const selNum = document.getElementById("org-sel-num");
-      if (selNum) selNum.textContent = String(orgSelected.size);
+      const statsEl = document.getElementById("org-plan-stats");
+      if (statsEl) {
+        statsEl.textContent = t("organize.plan_stats", {
+          total: orgPlan.total,
+          toPlace: orgPlan.to_place,
+          selected: orgSelected.size,
+          inPlace: orgPlan.in_place,
+          skipped: orgPlan.skipped_unclassified || 0,
+          bad: orgPlan.unparsable,
+        });
+      }
 
       const baseList = orgViewTab === "unclassified" ? allUnclass : allPlace;
 
@@ -260,11 +273,11 @@ function renderOrganizeTab(body, pc) {
       const srcChipsHtml = orgViewTab === "place" && srcDirs.length ? `
         <div class="editorial-panel" style="padding:10px 12px;margin-bottom:10px">
           <div class="dd-action-bar" style="margin-bottom:${srcDirs.length > 1 ? "8px" : "0"}">
-            <span class="dd-group-label">来源目录快捷勾选：</span>
-            <button class="btn-ghost btn-sm" id="org-sel-all" type="button">${ql ? `全选筛选 (${filteredSelCount}/${filtered.length})` : `全选 (${orgSelected.size}/${allPlace.length})`}</button>
-            <button class="btn-ghost btn-sm" id="org-sel-none" type="button">全不选</button>
-            <button class="btn-ghost btn-sm" id="org-sel-page-on" type="button">本页全选</button>
-            <button class="btn-ghost btn-sm" id="org-sel-page-off" type="button">本页跳过</button>
+            <span class="dd-group-label">${escHtml(t("organize.src_dir_chips"))}</span>
+            <button class="btn-ghost btn-sm" id="org-sel-all" type="button">${escHtml(ql ? t("organize.sel_filtered", { sel: filteredSelCount, total: filtered.length }) : t("organize.sel_all_cnt", { sel: orgSelected.size, total: allPlace.length }))}</button>
+            <button class="btn-ghost btn-sm" id="org-sel-none" type="button">${escHtml(t("common.select_none"))}</button>
+            <button class="btn-ghost btn-sm" id="org-sel-page-on" type="button">${escHtml(t("organize.page_on"))}</button>
+            <button class="btn-ghost btn-sm" id="org-sel-page-off" type="button">${escHtml(t("organize.page_off"))}</button>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             ${srcDirs.map(([dir, totalInDir]) => {
@@ -272,7 +285,7 @@ function renderOrganizeTab(body, pc) {
               const checkedInDir = itemsInDir.filter((r) => orgSelected.has(r.source)).length;
               const allChecked = checkedInDir === itemsInDir.length && itemsInDir.length > 0;
               const isPartial = checkedInDir > 0 && !allChecked;
-              const label = dir ? dir : "根目录";
+              const label = dir ? dir : t("common.root_dir");
               return `
                 <label class="dir-chip ${allChecked ? "is-checked" : (isPartial ? "is-partial" : "")}">
                   <input type="checkbox" class="org-dir-chk" data-dir="${escHtml(dir)}" ${allChecked ? "checked" : ""} />
@@ -288,20 +301,20 @@ function renderOrganizeTab(body, pc) {
       const unclassBarHtml = orgViewTab === "unclassified" && allUnclass.length ? `
         <div class="editorial-panel" style="padding:10px 12px;margin-bottom:10px">
           <div class="dd-action-bar">
-            <button class="btn-ghost btn-sm" id="org-uc-sel-all" type="button">${ql ? `全选筛选 (${unclassFilteredSel}/${filtered.length})` : `全选 (${orgUnclassSelected.size}/${allUnclass.length})`}</button>
-            <button class="btn-ghost btn-sm" id="org-uc-sel-none" type="button">全不选</button>
-            <button class="btn-ghost btn-sm" id="org-uc-page-on" type="button">本页全选</button>
+            <button class="btn-ghost btn-sm" id="org-uc-sel-all" type="button">${escHtml(ql ? t("organize.sel_filtered", { sel: unclassFilteredSel, total: filtered.length }) : t("organize.sel_all_cnt", { sel: orgUnclassSelected.size, total: allUnclass.length }))}</button>
+            <button class="btn-ghost btn-sm" id="org-uc-sel-none" type="button">${escHtml(t("common.select_none"))}</button>
+            <button class="btn-ghost btn-sm" id="org-uc-page-on" type="button">${escHtml(t("organize.page_on"))}</button>
             <span class="dd-divider"></span>
-            <input id="org-uc-author" value="${escHtml(orgUcAuthorVal)}" placeholder="输入补充作者名…" style="width:190px" />
+            <input id="org-uc-author" value="${escHtml(orgUcAuthorVal)}" placeholder="${escHtml(t("organize.uc_author_placeholder"))}" style="width:190px" />
             <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
               <input type="checkbox" id="org-uc-move" checked />
-              <span>同时移入作者目录（先备份）</span>
+              <span>${escHtml(t("organize.uc_move"))}</span>
             </label>
             <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
               <input type="checkbox" id="org-uc-write" />
-              <span>同时写入卡内（KKEx，先备份校验）</span>
+              <span>${escHtml(t("organize.uc_write"))}</span>
             </label>
-            <button class="btn-primary btn-sm" id="org-uc-apply" type="button" style="margin-left:auto" ${orgUnclassSelected.size ? "" : "disabled"}>${icon("check", "ico-sm")} 应用作者 (${orgUnclassSelected.size})</button>
+            <button class="btn-primary btn-sm" id="org-uc-apply" type="button" style="margin-left:auto" ${orgUnclassSelected.size ? "" : "disabled"}>${icon("check", "ico-sm")} ${escHtml(t("organize.uc_apply", { count: orgUnclassSelected.size }))}</button>
           </div>
         </div>
       ` : "";
@@ -314,24 +327,27 @@ function renderOrganizeTab(body, pc) {
         <table class="data-table">
           <thead>
             <tr>
-              <th style="width:36px">选</th>
-              ${isCardKind ? `<th style="width:58px">预览</th>` : ""}
-              <th>文件名</th>
-              <th>原位置</th>
-              <th>识别作者</th>
-              <th>${orgViewTab === "unclassified" ? "状态" : "目标目录"}</th>
-              <th>大小</th>
+              <th style="width:36px">${escHtml(t("organize.col_sel"))}</th>
+              ${isCardKind ? `<th style="width:58px">${escHtml(t("organize.col_preview"))}</th>` : ""}
+              <th>${escHtml(t("organize.col_filename"))}</th>
+              <th>${escHtml(t("organize.col_src"))}</th>
+              <th>${escHtml(t("organize.col_author"))}</th>
+              <th>${escHtml(orgViewTab === "unclassified" ? t("organize.col_status") : t("organize.col_target"))}</th>
+              <th>${escHtml(t("organize.col_size"))}</th>
             </tr>
           </thead>
           <tbody>
             ${pageRows.map((r) => {
               const checked = orgViewTab === "place" ? orgSelected.has(r.source) : orgUnclassSelected.has(r.source);
-              const srcLabel = r.src_rel_dir ? `<span class="badge b-amber">${escHtml(r.src_rel_dir)}</span>` : `<span class="badge b-muted">根目录</span>`;
+              const srcLabel = r.src_rel_dir ? `<span class="badge b-amber">${escHtml(r.src_rel_dir)}</span>` : `<span class="badge b-muted">${escHtml(t("common.root_dir"))}</span>`;
               const targetCol = r.action === "skip_unclassified"
-                ? `<span class="badge b-muted">跳过不动</span>`
+                ? `<span class="badge b-muted">${escHtml(t("organize.skip_stay"))}</span>`
                 : `<span class="badge b-indigo">${escHtml(r.folder)}</span>`;
+              const subTxt = r.action === "skip_unclassified"
+                ? t("organize.preview_sub_unclass", { author: r.author })
+                : t("organize.preview_sub_target", { author: r.author, folder: r.folder });
               const thumbCell = isCardKind
-                ? `<td><img class="org-thumb" loading="lazy" src="/api/thumb?path=${encodeURIComponent(r.source)}" data-preview-src="${escHtml(r.source)}" data-preview-name="${escHtml(r.name)}" data-preview-sub="作者：${escHtml(r.author)} · ${r.action === "skip_unclassified" ? "未标明作者（跳过）" : `目标：${escHtml(r.folder)}`}" alt="${escHtml(r.name)}" /></td>`
+                ? `<td><img class="org-thumb" loading="lazy" src="/api/thumb?path=${encodeURIComponent(r.source)}" data-preview-src="${escHtml(r.source)}" data-preview-name="${escHtml(r.name)}" data-preview-sub="${escHtml(subTxt)}" alt="${escHtml(r.name)}" /></td>`
                 : "";
               return `
                 <tr>
@@ -344,14 +360,14 @@ function renderOrganizeTab(body, pc) {
                   <td class="mono-num">${humanSize(r.size)}</td>
                 </tr>
               `;
-            }).join("") || `<tr><td colspan="${colSpan}" style="text-align:center;color:var(--pe-ink-muted)">${baseList.length ? "当前筛选无匹配项" : "没有需要处理的文件"}</td></tr>`}
+            }).join("") || `<tr><td colspan="${colSpan}" style="text-align:center;color:var(--pe-ink-muted)">${escHtml(baseList.length ? t("organize.no_filter_match") : t("organize.no_files"))}</td></tr>`}
           </tbody>
         </table>
         ${totalPages > 1 ? `
           <div class="toolbar" style="margin-top:12px;justify-content:center">
-            <button class="btn-ghost" id="org-pg-prev" type="button" ${orgPage <= 1 ? "disabled" : ""}>上一页</button>
-            <span class="item-sub mono-num">第 ${orgPage} / ${totalPages} 页（共 ${filtered.length} 项）</span>
-            <button class="btn-ghost" id="org-pg-next" type="button" ${orgPage >= totalPages ? "disabled" : ""}>下一页</button>
+            <button class="btn-ghost" id="org-pg-prev" type="button" ${orgPage <= 1 ? "disabled" : ""}>${escHtml(t("common.prev_page"))}</button>
+            <span class="item-sub mono-num">${escHtml(t("common.page_of_count", { page: orgPage, total: totalPages, count: filtered.length }))}</span>
+            <button class="btn-ghost" id="org-pg-next" type="button" ${orgPage >= totalPages ? "disabled" : ""}>${escHtml(t("common.next_page"))}</button>
           </div>
         ` : ""}
       `;
@@ -421,9 +437,10 @@ function renderOrganizeTab(body, pc) {
           const writeCard = Boolean(document.getElementById("org-uc-write")?.checked);
           const chosen = Array.from(orgUnclassSelected);
           if (!chosen.length) return;
-          if (!authorVal) { toast("请先输入补充的作者名", "err"); return; }
+          if (!authorVal) { toast(t("organize.enter_uc_author"), "err"); return; }
 
           const execUpdate = async () => {
+            const { epoch } = getViewSession();
             try {
               const res = await api("/api/cards/set-author", {
                 method: "POST",
@@ -436,13 +453,16 @@ function renderOrganizeTab(body, pc) {
                   write_to_card: writeCard,
                 }),
               });
-              const wHint = res.written_count ? `，写入卡内 ${res.written_count} 张` : "";
-              toast(`已为 ${res.updated.length} 张卡补充作者「${res.author}」${wHint}${res.failed.length ? `（失败 ${res.failed.length}）` : ""}`, res.failed.length && !res.updated.length ? "err" : "ok");
+              const wHint = res.written_count ? t("organize.uc_written_hint", { count: res.written_count }) : "";
+              const fHint = res.failed.length ? t("organize.uc_failed_hint", { count: res.failed.length }) : "";
+              toast(t("organize.uc_done", { ok: res.updated.length, author: res.author, wHint, fHint }), res.failed.length && !res.updated.length ? "err" : "ok");
               orgUnclassSelected.clear();
               orgUcAuthorVal = "";
-              document.getElementById("org-preview")?.click();
+              if (isViewActive("organize", epoch)) {
+                document.getElementById("org-preview")?.click();
+              }
             } catch (err) {
-              toast(`补充作者失败：${err.message}`, "err");
+              toast(t("organize.uc_fail", { msg: err.message }), "err");
             }
           };
 
@@ -451,15 +471,15 @@ function renderOrganizeTab(body, pc) {
             return;
           }
           const actionsDesc = [
-            moveFiles ? "安全移入该作者目录" : "",
-            writeCard ? "写入卡片内 KKEx AuthorData" : "",
-          ].filter(Boolean).join("并");
+            moveFiles ? t("organize.uc_act_move") : "",
+            writeCard ? t("organize.uc_act_write") : "",
+          ].filter(Boolean).join(t("organize.uc_join"));
           openModal(`
-            <h3>确认批量补充作者</h3>
-            <p>将为已选的 <b>${chosen.length}</b> 张卡片补充作者 <code>${escHtml(authorVal)}</code>，并先全量备份至 <code>${escHtml(getBackupRoot(state))}</code> 后${actionsDesc}。</p>
+            <h3>${escHtml(t("organize.uc_modal_title"))}</h3>
+            <p>${escHtml(t("organize.uc_modal_desc", { count: chosen.length, author: authorVal, root: getBackupRoot(state), actions: actionsDesc }))}</p>
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
-              <button class="btn-ghost" id="uc-c-cancel" type="button">取消</button>
-              <button class="btn-primary" id="uc-c-ok" type="button">确认应用 (${chosen.length})</button>
+              <button class="btn-ghost" id="uc-c-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+              <button class="btn-primary" id="uc-c-ok" type="button">${escHtml(t("organize.uc_modal_ok", { count: chosen.length }))}</button>
             </div>
           `);
           document.getElementById("uc-c-cancel").onclick = closeModal;
@@ -522,10 +542,10 @@ function renderOrganizeTab(body, pc) {
     btn.disabled = true;
     try {
       const res = await api("/api/dialog/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "folder", initial_dir: srcInp.value }) });
-      if (res.busy) { toast("系统文件选择框已打开", "info"); return; }
+      if (res.busy) { toast(t("common.file_dialog_busy"), "info"); return; }
       if (res.paths?.[0]) { orgSrc = res.paths[0]; srcInp.value = res.paths[0]; orgPlan = null; renderPlanResult(); }
     } catch (err) {
-      toast(`打开选择框失败：${err.message}`, "err");
+      toast(t("common.open_dialog_fail", { msg: err.message }), "err");
     } finally {
       btn.disabled = false;
     }
@@ -535,16 +555,17 @@ function renderOrganizeTab(body, pc) {
     btn.disabled = true;
     try {
       const res = await api("/api/dialog/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "folder", initial_dir: dstInp.value }) });
-      if (res.busy) { toast("系统文件选择框已打开", "info"); return; }
+      if (res.busy) { toast(t("common.file_dialog_busy"), "info"); return; }
       if (res.paths?.[0]) { orgDst = res.paths[0]; dstInp.value = res.paths[0]; orgPlan = null; renderPlanResult(); }
     } catch (err) {
-      toast(`打开选择框失败：${err.message}`, "err");
+      toast(t("common.open_dialog_fail", { msg: err.message }), "err");
     } finally {
       btn.disabled = false;
     }
   };
 
   document.getElementById("org-preview").onclick = async () => {
+    const { epoch } = getViewSession();
     try {
       const { job_id } = await api("/api/organize/preview", {
         method: "POST",
@@ -565,9 +586,13 @@ function renderOrganizeTab(body, pc) {
       orgViewTab = "place";
       orgPage = 1;
       orgQuery = "";
-      renderPlanResult();
+      if (isViewActive("organize", epoch)) {
+        renderPlanResult();
+      } else {
+        toast(t("organize.preview_bg_ready", { count: orgPlan.to_place }), "ok");
+      }
     } catch (e) {
-      toast(`预览失败：${e.message}`, "err");
+      toast(t("import.preview_fail", { msg: e.message }), "err");
     }
   };
 
@@ -577,27 +602,28 @@ function renderOrganizeTab(body, pc) {
     const srcCounts = new Map();
     let hasSubdirSource = false;
     chosenRows.forEach((r) => {
-      const k = r.src_rel_dir || "根目录";
+      const k = r.src_rel_dir || t("common.root_dir");
       if (r.src_rel_dir) hasSubdirSource = true;
       srcCounts.set(k, (srcCounts.get(k) || 0) + 1);
     });
     const dirListHtml = Array.from(srcCounts.entries())
       .slice(0, 8)
       .map(([d, n]) => `<code>${escHtml(d)}</code> (${n})`)
-      .join("、") + (srcCounts.size > 8 ? ` 等共 ${srcCounts.size} 个目录` : "");
+      .join(", ") + (srcCounts.size > 8 ? escHtml(t("organize.confirm_more_dirs", { count: srcCounts.size })) : "");
 
     openModal(`
-      <h3>确认执行归档整理</h3>
-      <p>即将对已勾选的 <b>${chosenRows.length}</b> 个文件执行 <code>${escHtml(modeSel.value)}</code>（先全量备份到 <code>${escHtml(getBackupRoot(state))}</code>）。</p>
-      <p class="item-sub">涉及来源目录：${dirListHtml}</p>
-      ${hasSubdirSource ? `<div class="editorial-callout is-amber" style="margin-top:10px">注意：本次勾选包含现有子文件夹内的文件，执行后会按卡内识别的作者移动到新目录。</div>` : ""}
+      <h3>${escHtml(t("organize.confirm_title"))}</h3>
+      <p>${escHtml(t("organize.confirm_desc", { count: chosenRows.length, mode: modeSel.value, root: getBackupRoot(state) }))}</p>
+      <p class="item-sub">${escHtml(t("organize.confirm_dirs", { dirs: "" }))}${dirListHtml}</p>
+      ${hasSubdirSource ? `<div class="editorial-callout is-amber" style="margin-top:10px">${escHtml(t("organize.confirm_subdir_warn"))}</div>` : ""}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
-        <button class="btn-ghost" id="org-c-cancel" type="button">取消</button>
-        <button class="btn-primary" id="org-c-ok" type="button">确认执行 (${chosenRows.length})</button>
+        <button class="btn-ghost" id="org-c-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+        <button class="btn-primary" id="org-c-ok" type="button">${escHtml(t("organize.confirm_ok", { count: chosenRows.length }))}</button>
       </div>
     `);
     document.getElementById("org-c-cancel").onclick = closeModal;
     document.getElementById("org-c-ok").onclick = async () => {
+      const { epoch } = getViewSession();
       closeModal();
       try {
         const { job_id } = await api("/api/organize/apply", {
@@ -615,12 +641,12 @@ function renderOrganizeTab(body, pc) {
           }),
         });
         const res = await runJob(job_id);
-        toast(`整理完成：落位 ${res.placed} 项，跳过 ${res.skipped} 项，失败 ${res.failed.length} 项`, "ok");
+        toast(t("organize.done_toast", { placed: res.placed, skipped: res.skipped, failed: res.failed.length }), "ok");
         orgPlan = null;
         orgSelected.clear();
-        renderPlanResult();
+        if (isViewActive("organize", epoch)) renderPlanResult();
       } catch (e) {
-        toast(`执行失败：${e.message}`, "err");
+        toast(t("organize.exec_fail", { msg: e.message }), "err");
       }
     };
   };
@@ -634,20 +660,20 @@ function renderDedupTab(body) {
     <div class="editorial-panel" style="margin-bottom:14px">
       <div class="toolbar" style="margin-bottom:8px">
         <select id="dd-scope">
-          <option value="mods" ${ddScope === "mods" ? "selected" : ""}>zipmod 全部库</option>
-          <option value="chara_f" ${ddScope === "chara_f" ? "selected" : ""}>女角色卡</option>
-          <option value="chara_m" ${ddScope === "chara_m" ? "selected" : ""}>男角色卡</option>
-          <option value="coordinate" ${ddScope === "coordinate" ? "selected" : ""}>服装卡</option>
-          <option value="scene" ${ddScope === "scene" ? "selected" : ""}>场景卡（Studio scene）</option>
+          <option value="mods" ${ddScope === "mods" ? "selected" : ""}>${escHtml(t("dedup.scope_mods"))}</option>
+          <option value="chara_f" ${ddScope === "chara_f" ? "selected" : ""}>${escHtml(t("kind.chara_f"))}</option>
+          <option value="chara_m" ${ddScope === "chara_m" ? "selected" : ""}>${escHtml(t("kind.chara_m"))}</option>
+          <option value="coordinate" ${ddScope === "coordinate" ? "selected" : ""}>${escHtml(t("kind.coordinate"))}</option>
+          <option value="scene" ${ddScope === "scene" ? "selected" : ""}>${escHtml(t("dedup.scope_scene"))}</option>
         </select>
         <select id="dd-strategy">
-          <option value="content_hash" ${ddStrategy === "content_hash" ? "selected" : ""}>内容完全重复（Size + SHA-256）</option>
-          <option value="guid_conflict" ${ddStrategy === "guid_conflict" ? "selected" : ""}>同 GUID 多版本冲突（仅 zipmod）</option>
+          <option value="content_hash" ${ddStrategy === "content_hash" ? "selected" : ""}>${escHtml(t("dedup.strat_hash"))}</option>
+          <option value="guid_conflict" ${ddStrategy === "guid_conflict" ? "selected" : ""}>${escHtml(t("dedup.strat_guid"))}</option>
         </select>
-        <button class="btn-secondary" id="dd-preview" type="button">${icon("search", "ico-sm")} 扫描重复</button>
-        <button class="btn-danger" id="dd-apply" type="button" style="margin-left:auto" disabled>${icon("trash", "ico-sm")} 将未选中的 0 个多余副本移入隔离区</button>
+        <button class="btn-secondary" id="dd-preview" type="button">${icon("search", "ico-sm")} ${escHtml(t("dedup.scan_btn"))}</button>
+        <button class="btn-danger" id="dd-apply" type="button" style="margin-left:auto" disabled>${icon("trash", "ico-sm")} ${escHtml(t("dedup.apply_btn", { count: 0 }))}</button>
       </div>
-      <div class="item-sub">推荐顺序：文件完整 &gt; 最新版本 &gt; KKS 适配 &gt; STORE 标准包 &gt; 打包时间 &gt; 路径规范；未勾选副本会先全量备份再移入 <code>${escHtml(backupRoot)}</code> 隔离区（绝不直接删除）。</div>
+      <div class="item-sub">${escHtml(t("dedup.rule_hint", { root: backupRoot }))}</div>
     </div>
     <div id="dd-result"></div>
   `;
@@ -730,14 +756,21 @@ function renderDedupTab(body) {
     if (btn) {
       btn.disabled = paths.length === 0;
       btn.innerHTML = keepCount > 0
-        ? `${icon("trash", "ico-sm")} 将未选中的 ${paths.length} 个多余副本移入隔离区 (${keepCount} 组)`
-        : `${icon("trash", "ico-sm")} 将未选中的 0 个多余副本移入隔离区`;
+        ? `${icon("trash", "ico-sm")} ${escHtml(t("dedup.apply_btn_groups", { count: paths.length, groups: keepCount }))}`
+        : `${icon("trash", "ico-sm")} ${escHtml(t("dedup.apply_btn", { count: 0 }))}`;
     }
     const sumEl = document.getElementById("dd-summary-line");
     if (sumEl && dedupPlan?.groups?.length) {
       const totalGroups = dedupPlan.groups.length;
-      const filterHint = filtered.length !== totalGroups ? ` · 当前筛选 ${filtered.length} 组` : "";
-      sumEl.innerHTML = `已勾选处理 <b>${keepCount}</b> / ${totalGroups} 组（本页已选 <b>${pageEnabled}</b> / ${pageEntries.length} 组${filterHint}）· 将隔离 <b>${paths.length}</b> 个多余副本`;
+      const filterHint = filtered.length !== totalGroups ? t("dedup.filter_hint", { count: filtered.length }) : "";
+      sumEl.textContent = t("dedup.summary_line", {
+        keep: keepCount,
+        total: totalGroups,
+        pageSel: pageEnabled,
+        pageTotal: pageEntries.length,
+        filterHint,
+        paths: paths.length,
+      });
     }
   }
 
@@ -745,13 +778,13 @@ function renderDedupTab(body) {
     if (totalPages <= 1) return "";
     const opts = [];
     for (let p = 1; p <= totalPages; p++) {
-      opts.push(`<option value="${p}" ${p === page ? "selected" : ""}>第 ${p} / ${totalPages} 页</option>`);
+      opts.push(`<option value="${p}" ${p === page ? "selected" : ""}>${escHtml(t("common.page_of", { page: p, total: totalPages }))}</option>`);
     }
     return `
       <div class="dd-pager">
-        <button class="btn-ghost btn-sm" id="${idPrefix}-prev" type="button" ${page <= 1 ? "disabled" : ""}>上一页</button>
+        <button class="btn-ghost btn-sm" id="${idPrefix}-prev" type="button" ${page <= 1 ? "disabled" : ""}>${escHtml(t("common.prev_page"))}</button>
         <select class="dd-page-select" id="${idPrefix}-jump">${opts.join("")}</select>
-        <button class="btn-ghost btn-sm" id="${idPrefix}-next" type="button" ${page >= totalPages ? "disabled" : ""}>下一页</button>
+        <button class="btn-ghost btn-sm" id="${idPrefix}-next" type="button" ${page >= totalPages ? "disabled" : ""}>${escHtml(t("common.next_page"))}</button>
       </div>
     `;
   }
@@ -772,13 +805,13 @@ function renderDedupTab(body) {
 
     const topActionHtml = `
       <div class="dd-action-bar" style="margin-bottom:10px;padding:8px 12px;background:var(--pe-surface);border:1px solid var(--pe-rule)">
-        <span class="dd-group-label">本页：</span>
-        <button class="btn-secondary btn-sm" id="dd-page-on" type="button" ${pageEntries.length ? "" : "disabled"}>本页全选 (${pageEntries.length})</button>
-        <button class="btn-ghost btn-sm" id="dd-page-off" type="button" ${pageEntries.length ? "" : "disabled"}>本页全跳</button>
+        <span class="dd-group-label">${escHtml(t("dedup.this_page"))}</span>
+        <button class="btn-secondary btn-sm" id="dd-page-on" type="button" ${pageEntries.length ? "" : "disabled"}>${escHtml(t("dedup.page_on", { count: pageEntries.length }))}</button>
+        <button class="btn-ghost btn-sm" id="dd-page-off" type="button" ${pageEntries.length ? "" : "disabled"}>${escHtml(t("dedup.page_off"))}</button>
         <span class="dd-divider"></span>
-        <span class="dd-group-label">${hasFilterOrQuery ? "筛选结果：" : "全库："}</span>
-        <button class="btn-ghost btn-sm" id="dd-scope-on" type="button" ${filtered.length ? "" : "disabled"}>${hasFilterOrQuery ? `全选当前筛选 (${filtered.length})` : "全库全选"}</button>
-        <button class="btn-ghost btn-sm" id="dd-scope-off" type="button" ${filtered.length ? "" : "disabled"}>${hasFilterOrQuery ? "跳过当前筛选" : "全库全跳"}</button>
+        <span class="dd-group-label">${escHtml(hasFilterOrQuery ? t("dedup.filtered_scope") : t("dedup.all_scope"))}</span>
+        <button class="btn-ghost btn-sm" id="dd-scope-on" type="button" ${filtered.length ? "" : "disabled"}>${escHtml(hasFilterOrQuery ? t("dedup.select_filtered", { count: filtered.length }) : t("dedup.select_all_groups"))}</button>
+        <button class="btn-ghost btn-sm" id="dd-scope-off" type="button" ${filtered.length ? "" : "disabled"}>${escHtml(hasFilterOrQuery ? t("dedup.skip_filtered") : t("dedup.skip_all_groups"))}</button>
         ${renderPagerHtml("dd-top", ddPage, totalPages)}
       </div>
     `;
@@ -787,38 +820,38 @@ function renderDedupTab(body) {
       const sel = ddSelections[gi];
       const statusBadges = [];
       if (g.suspect_different_mod) {
-        statusBadges.push(`<span class="badge b-amber">${icon("warning", "ico-sm")} 疑似不同模组误撞 GUID · 默认跳过</span>`);
+        statusBadges.push(`<span class="badge b-amber">${icon("warning", "ico-sm")} ${escHtml(t("dedup.suspect_badge"))}</span>`);
       } else if (g.low_overlap) {
-        statusBadges.push(`<span class="badge b-amber">内容差异大 · 建议核对</span>`);
+        statusBadges.push(`<span class="badge b-amber">${escHtml(t("dedup.low_overlap_badge"))}</span>`);
       }
       if (g.has_version_diff) {
-        statusBadges.push(`<span class="badge b-indigo">多版本</span>`);
+        statusBadges.push(`<span class="badge b-indigo">${escHtml(t("dedup.diff_ver_badge"))}</span>`);
       }
       return `
         <div class="dd-group-card ${sel.enabled ? "" : "is-skipped"}" data-group="${gi}">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;flex-wrap:wrap">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span style="font-weight:700" class="mono-num">组 #${gi + 1}</span>
+              <span style="font-weight:700" class="mono-num">${escHtml(t("dedup.group_num", { num: gi + 1 }))}</span>
               <code>${escHtml(g.key)}</code>
-              <button type="button" class="copy-mini-btn dd-copy-key" data-key="${escHtml(g.key)}" title="复制标识">${icon("copy", "ico-sm")}</button>
+              <button type="button" class="copy-mini-btn dd-copy-key" data-key="${escHtml(g.key)}" title="${escHtml(t("dedup.copy_key_tip"))}">${icon("copy", "ico-sm")}</button>
               ${statusBadges.join("")}
             </div>
             <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;white-space:nowrap">
-              <input type="checkbox" class="dd-grp-chk" data-gi="${gi}" ${sel.enabled ? "checked" : ""} /> 处理本组
+              <input type="checkbox" class="dd-grp-chk" data-gi="${gi}" ${sel.enabled ? "checked" : ""} /> ${escHtml(t("dedup.handle_group"))}
             </label>
           </div>
           ${g.items.map((it) => {
             const isKeep = sel.keep === it.path;
             const badgeCls = !sel.enabled ? "b-muted" : (isKeep ? "b-green" : "b-red");
-            const badgeTxt = !sel.enabled ? "本组跳过" : (isKeep ? "将保留" : "隔离");
+            const badgeTxt = !sel.enabled ? t("dedup.st_skip") : (isKeep ? t("dedup.st_keep") : t("dedup.st_quarantine"));
             const isCardScope = dedupPlan.scope !== "mods";
             return `
               <label style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12.5px;cursor:pointer">
                 <input type="radio" name="keep_${gi}" value="${escHtml(it.path)}" ${isKeep ? "checked" : ""} ${sel.enabled ? "" : "disabled"} />
-                ${isCardScope ? `<img class="org-thumb" loading="lazy" src="/api/thumb?path=${encodeURIComponent(it.path)}" data-preview-src="${escHtml(it.path)}" data-preview-name="${escHtml(it.name)}" data-preview-sub="组 #${gi + 1} · ${humanSize(it.size)}" alt="${escHtml(it.name)}" />` : ""}
-                <span class="badge dd-badge ${badgeCls}">${badgeTxt}</span>
-                ${it.recommended_keep ? `<span class="badge b-cyan">推荐${it.recommend_reason ? ` · ${escHtml(it.recommend_reason)}` : ""}</span>` : ""}
-                ${it.valid === false ? `<span class="badge b-red">坏包</span>` : ""}
+                ${isCardScope ? `<img class="org-thumb" loading="lazy" src="/api/thumb?path=${encodeURIComponent(it.path)}" data-preview-src="${escHtml(it.path)}" data-preview-name="${escHtml(it.name)}" data-preview-sub="${escHtml(t("dedup.group_num", { num: gi + 1 }))} · ${humanSize(it.size)}" alt="${escHtml(it.name)}" />` : ""}
+                <span class="badge dd-badge ${badgeCls}">${escHtml(badgeTxt)}</span>
+                ${it.recommended_keep ? `<span class="badge b-cyan">${escHtml(t("dedup.rec_badge"))}${it.recommend_reason ? ` · ${escHtml(it.recommend_reason)}` : ""}</span>` : ""}
+                ${it.valid === false ? `<span class="badge b-red">${escHtml(t("dedup.bad_pkg"))}</span>` : ""}
                 <span style="word-break:break-all">${escHtml(it.path)}</span>
                 <span class="dd-meta-row">${escHtml(formatItemMeta(it))}</span>
               </label>
@@ -826,7 +859,7 @@ function renderDedupTab(body) {
           }).join("")}
         </div>
       `;
-    }).join("") : `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted)">当前筛选条件下没有匹配的重复组</div>`;
+    }).join("") : `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted)">${escHtml(t("dedup.no_match"))}</div>`;
 
     const botPagerHtml = totalPages > 1 ? `
       <div class="toolbar" style="margin-top:12px;justify-content:center">
@@ -856,7 +889,7 @@ function renderDedupTab(body) {
       });
       renderDedupGroupsRegion();
       if (skippedSuspect > 0) {
-        toast(`已全选常规组，自动跳过 ${skippedSuspect} 组疑似不同模组误撞 GUID`, "ok");
+        toast(t("dedup.skipped_suspect_toast", { count: skippedSuspect }), "ok");
       }
     };
     document.getElementById("dd-scope-off").onclick = () => {
@@ -865,7 +898,7 @@ function renderDedupTab(body) {
     };
 
     grpReg.querySelectorAll(".dd-copy-key").forEach((b) => {
-      b.onclick = () => copyText(b.dataset.key, "标识", toast);
+      b.onclick = () => copyText(b.dataset.key, t("dedup.copy_key_label"), toast);
     });
 
     grpReg.querySelectorAll(".org-thumb").forEach((img) => {
@@ -880,7 +913,6 @@ function renderDedupTab(body) {
       };
     });
 
-    // 单组勾选局部 DOM 刷新，避免滚回顶部
     grpReg.querySelectorAll(".dd-grp-chk").forEach((chk) => {
       chk.onchange = () => {
         const gi = Number(chk.dataset.gi);
@@ -896,7 +928,7 @@ function renderDedupTab(body) {
             if (!r || !b) return;
             const keep = r.value === ddSelections[gi].keep;
             b.className = `badge dd-badge ${!enabled ? "b-muted" : (keep ? "b-green" : "b-red")}`;
-            b.textContent = !enabled ? "本组跳过" : (keep ? "将保留" : "隔离");
+            b.textContent = !enabled ? t("dedup.st_skip") : (keep ? t("dedup.st_keep") : t("dedup.st_quarantine"));
           });
         }
         updateSummaryAndApplyBtn();
@@ -915,7 +947,7 @@ function renderDedupTab(body) {
             if (!r || !b) return;
             const keep = r.value === rad.value;
             b.className = `badge dd-badge ${keep ? "b-green" : "b-red"}`;
-            b.textContent = keep ? "将保留" : "隔离";
+            b.textContent = keep ? t("dedup.st_keep") : t("dedup.st_quarantine");
           });
         }
         updateSummaryAndApplyBtn();
@@ -928,14 +960,16 @@ function renderDedupTab(body) {
   }
 
   function renderDedupList() {
+    if (!isViewActive("organize")) return;
     const resEl = document.getElementById("dd-result");
+    if (!resEl) return;
     if (!dedupPlan) {
       resEl.innerHTML = "";
       updateSummaryAndApplyBtn();
       return;
     }
     if (!dedupPlan.groups.length) {
-      resEl.innerHTML = `<div class="editorial-panel" style="text-align:center;color:var(--st-green)">${icon("check-circle", "ico-sm")} 未发现重复或冲突项</div>`;
+      resEl.innerHTML = `<div class="editorial-panel" style="text-align:center;color:var(--st-green)">${icon("check-circle", "ico-sm")} ${escHtml(t("dedup.no_dups"))}</div>`;
       updateSummaryAndApplyBtn();
       return;
     }
@@ -948,20 +982,20 @@ function renderDedupTab(body) {
     resEl.innerHTML = `
       <div class="sticky-toolbar dd-controls-card">
         <div class="dd-action-bar">
-          <button class="pill ${ddFilter === "all" ? "active" : ""}" data-dd-filter="all" type="button">全部 (${dedupPlan.groups.length})</button>
+          <button class="pill ${ddFilter === "all" ? "active" : ""}" data-dd-filter="all" type="button">${escHtml(t("dedup.filter_all", { count: dedupPlan.groups.length }))}</button>
           ${isGuidMode ? `
-            <button class="pill ${ddFilter === "diff_ver" ? "active" : ""}" data-dd-filter="diff_ver" type="button">版本不同 (${diffVerCount})</button>
-            <button class="pill ${ddFilter === "same_ver" ? "active" : ""}" data-dd-filter="same_ver" type="button">同版不同包 (${sameVerCount})</button>
+            <button class="pill ${ddFilter === "diff_ver" ? "active" : ""}" data-dd-filter="diff_ver" type="button">${escHtml(t("dedup.filter_diff_ver", { count: diffVerCount }))}</button>
+            <button class="pill ${ddFilter === "same_ver" ? "active" : ""}" data-dd-filter="same_ver" type="button">${escHtml(t("dedup.filter_same_ver", { count: sameVerCount }))}</button>
           ` : ""}
-          <button class="pill ${ddFilter === "enabled" ? "active" : ""}" data-dd-filter="enabled" type="button">已勾选处理</button>
+          <button class="pill ${ddFilter === "enabled" ? "active" : ""}" data-dd-filter="enabled" type="button">${escHtml(t("dedup.filter_enabled"))}</button>
           ${suspectCount > 0 ? `
-            <button class="pill ${ddFilter === "suspect" ? "active" : ""}" data-dd-filter="suspect" type="button">${icon("warning", "ico-sm")} 疑似误撞 (${suspectCount})</button>
+            <button class="pill ${ddFilter === "suspect" ? "active" : ""}" data-dd-filter="suspect" type="button">${icon("warning", "ico-sm")} ${escHtml(t("dedup.filter_suspect", { count: suspectCount }))}</button>
           ` : ""}
-          <input id="dd-search-q" data-global-search placeholder="搜索 GUID / 文件名 / 路径… (按 / 聚焦)" value="${escHtml(ddQuery)}" style="margin-left:auto;width:230px" />
-          <select id="dd-page-size" title="每页显示组数">
-            <option value="20" ${ddPageSize === 20 ? "selected" : ""}>20 组/页</option>
-            <option value="30" ${ddPageSize === 30 ? "selected" : ""}>30 组/页</option>
-            <option value="50" ${ddPageSize === 50 ? "selected" : ""}>50 组/页</option>
+          <input id="dd-search-q" data-global-search placeholder="${escHtml(t("dedup.search_placeholder"))}" value="${escHtml(ddQuery)}" style="margin-left:auto;width:230px" />
+          <select id="dd-page-size" title="${escHtml(t("dedup.per_page_tip"))}">
+            <option value="20" ${ddPageSize === 20 ? "selected" : ""}>${escHtml(t("dedup.per_page", { n: 20 }))}</option>
+            <option value="30" ${ddPageSize === 30 ? "selected" : ""}>${escHtml(t("dedup.per_page", { n: 30 }))}</option>
+            <option value="50" ${ddPageSize === 50 ? "selected" : ""}>${escHtml(t("dedup.per_page", { n: 50 }))}</option>
           </select>
         </div>
         <div class="item-sub mono-num" id="dd-summary-line"></div>
@@ -993,7 +1027,8 @@ function renderDedupTab(body) {
     renderDedupGroupsRegion();
   }
 
-  async function runDedupPreview(preserveState = null) {
+  async function runDedupPreview(preserveState = null, epoch = null) {
+    const targetEpoch = epoch ?? getViewSession().epoch;
     try {
       const { job_id } = await api("/api/dedup/preview", {
         method: "POST",
@@ -1022,9 +1057,13 @@ function renderDedupTab(body) {
         ddFilter = "all";
         ddQuery = "";
       }
-      renderDedupList();
+      if (isViewActive("organize", targetEpoch)) {
+        renderDedupList();
+      } else if (!preserveState) {
+        toast(t("dedup.bg_ready", { count: dedupPlan.groups?.length || 0 }), "ok");
+      }
     } catch (e) {
-      toast(`扫描失败：${e.message}`, "err");
+      toast(t("dedup.scan_fail", { msg: e.message }), "err");
     }
   }
 
@@ -1035,19 +1074,20 @@ function renderDedupTab(body) {
     const { keepCount, paths, pageEnabled, otherEnabled } = getQuarantineStats(pageEntries);
     if (!paths.length) return;
     const crossPageHint = otherEnabled > 0
-      ? `<div class="editorial-callout is-amber" style="margin-top:10px">提示：当前共有 <b>${keepCount}</b> 组被勾选（本页 <b>${pageEnabled}</b> 组，其它页 <b>${otherEnabled}</b> 组）。若只想处理当前页，可取消后先点「全库全跳」再点「本页全选」。</div>`
+      ? `<div class="editorial-callout is-amber" style="margin-top:10px">${escHtml(t("dedup.cross_page_hint", { keep: keepCount, page: pageEnabled, other: otherEnabled }))}</div>`
       : "";
     openModal(`
-      <h3>确认隔离多余副本</h3>
-      <p>本次将处理 <b>${keepCount}</b> 组（本页 ${pageEnabled} 组，其它页 ${otherEnabled} 组），保留 <b>${keepCount}</b> 个选中文件，并将未选中的 <b>${paths.length}</b> 个多余副本先全量备份，再移入 <code>${escHtml(getBackupRoot(state))}</code> 隔离区。</p>
+      <h3>${escHtml(t("dedup.confirm_title"))}</h3>
+      <p>${escHtml(t("dedup.confirm_desc", { keep: keepCount, page: pageEnabled, other: otherEnabled, paths: paths.length, root: getBackupRoot(state) }))}</p>
       ${crossPageHint}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
-        <button class="btn-ghost" id="dd-c-cancel" type="button">取消</button>
-        <button class="btn-danger" id="dd-c-ok" type="button">确认移入隔离区 (${paths.length})</button>
+        <button class="btn-ghost" id="dd-c-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+        <button class="btn-danger" id="dd-c-ok" type="button">${escHtml(t("dedup.confirm_ok", { count: paths.length }))}</button>
       </div>
     `);
     document.getElementById("dd-c-cancel").onclick = closeModal;
     document.getElementById("dd-c-ok").onclick = async () => {
+      const { epoch } = getViewSession();
       closeModal();
       const preserved = new Map();
       (dedupPlan?.groups || []).forEach((g, gi) => {
@@ -1061,10 +1101,10 @@ function renderDedupTab(body) {
           body: JSON.stringify({ scope: scopeSel.value, quarantine_paths: paths }),
         });
         const res = await runJob(job_id);
-        toast(`已安全隔离 ${res.quarantined_count} 个副本到 ${res.backup_session}`, "ok");
-        await runDedupPreview({ map: preserved, page: prevPage });
+        toast(t("dedup.done_toast", { count: res.quarantined_count, session: res.backup_session }), "ok");
+        await runDedupPreview({ map: preserved, page: prevPage }, epoch);
       } catch (e) {
-        toast(`隔离失败：${e.message}`, "err");
+        toast(t("dedup.fail_toast", { msg: e.message }), "err");
       }
     };
   };

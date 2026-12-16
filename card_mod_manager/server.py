@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -19,13 +20,24 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import converter, importer, kk_compat, missing_mods, organizer
-from .config import APP_DIR, CONFIG_PATH, MANUAL_LINKS_PATH, load_config, save_config
+from . import backups, converter, diagnostics, importer, kk_compat, missing_mods, organizer, plugins
+from .config import (
+    APP_DIR,
+    CONFIG_PATH,
+    DEFAULT_CONFIG,
+    MANUAL_LINKS_PATH,
+    RUNTIME_DIR,
+    WEB_DIR,
+    derive_paths_from_game_root,
+    detect_os_language,
+    load_config,
+    save_config,
+    temp_root,
+    validate_paths,
+)
 from .index_db import IndexDB
-from .parsers import read_thumbnail_bytes
+from .parsers import read_thumbnail_bytes, read_thumbnail_resized
 from .safety import ToolError, is_subpath
-
-WEB_DIR = APP_DIR / "web"
 
 
 class JobManager:
@@ -60,33 +72,58 @@ class JobManager:
                     j["seq"] += 1
 
         def runner() -> None:
-            try:
-                res = fn(progress)
-                with self._lock:
-                    j = self._jobs[job_id]
-                    j["status"] = "done"
-                    j["current"] = j["total"]
-                    j["message"] = "完成"
-                    j["result"] = res
-                    j["seq"] += 1
-            except ToolError as e:
-                with self._lock:
-                    j = self._jobs[job_id]
-                    j["status"] = "error"
-                    j["error"] = {"code": e.code, "message": e.message}
-                    j["message"] = e.message
-                    j["seq"] += 1
-            except Exception as e:
-                with self._lock:
-                    j = self._jobs[job_id]
-                    j["status"] = "error"
-                    j["error"] = {"code": "internal_error", "message": str(e)}
-                    j["message"] = str(e)
-                    j["seq"] += 1
-            finally:
-                self._prune_old()
+            t0 = time.monotonic()
+            with diagnostics.bind_job_id(job_id):
+                diagnostics.log_event("jobs", logging.INFO, f"后台任务启动：{title}", extra={"title": title})
+                try:
+                    res = fn(progress)
+                    elapsed_ms = int((time.monotonic() - t0) * 1000)
+                    with self._lock:
+                        j = self._jobs[job_id]
+                        j["status"] = "done"
+                        j["current"] = j["total"]
+                        j["message"] = "完成"
+                        j["result"] = res
+                        j["seq"] += 1
+                    diagnostics.log_event(
+                        "jobs",
+                        logging.INFO,
+                        f"后台任务完成：{title}",
+                        extra={"title": title, "elapsed_ms": elapsed_ms},
+                    )
+                except ToolError as e:
+                    elapsed_ms = int((time.monotonic() - t0) * 1000)
+                    with self._lock:
+                        j = self._jobs[job_id]
+                        j["status"] = "error"
+                        j["error"] = {"code": e.code, "message": e.message}
+                        j["message"] = e.message
+                        j["seq"] += 1
+                    diagnostics.log_event(
+                        "jobs",
+                        logging.WARNING,
+                        f"后台任务业务中止：{title} ({e.code}: {e.message})",
+                        extra={"title": title, "code": e.code, "elapsed_ms": elapsed_ms},
+                    )
+                except Exception as e:
+                    elapsed_ms = int((time.monotonic() - t0) * 1000)
+                    with self._lock:
+                        j = self._jobs[job_id]
+                        j["status"] = "error"
+                        j["error"] = {"code": "internal_error", "message": str(e)}
+                        j["message"] = str(e)
+                        j["seq"] += 1
+                    diagnostics.log_event(
+                        "jobs",
+                        logging.ERROR,
+                        f"后台任务未捕获异常：{title} ({e})",
+                        extra={"title": title, "elapsed_ms": elapsed_ms},
+                        exc_info=True,
+                    )
+                finally:
+                    self._prune_old()
 
-        threading.Thread(target=runner, daemon=True).start()
+        threading.Thread(target=runner, name=f"job-{job_id}", daemon=True).start()
         return job_id
 
     def get(self, job_id: str) -> dict[str, Any] | None:
@@ -146,7 +183,7 @@ def _pick_dialog_fallback(kind: str, initial_dir: str = "") -> list[str]:
             ps = filedialog.askopenfilenames(
                 initialdir=init,
                 parent=root,
-                filetypes=[("压缩包与卡片/Mod", "*.zip *.7z *.rar *.png *.zipmod *.zipmod_ *.xltd"), ("全部文件", "*.*")],
+                filetypes=[("压缩包 / 卡片 / Mod / 插件", "*.zip *.7z *.rar *.png *.zipmod *.zipmod_ *.xltd *.dll"), ("全部文件", "*.*")],
             )
             return list(ps)
         elif kind == "cards":
@@ -160,7 +197,7 @@ def _pick_dialog_fallback(kind: str, initial_dir: str = "") -> list[str]:
             ps = filedialog.askopenfilenames(
                 initialdir=init,
                 parent=root,
-                filetypes=[("压缩包 / 卡片 / Mod", "*.zip *.7z *.rar *.png *.zipmod *.zipmod_ *.xltd"), ("全部文件", "*.*")],
+                filetypes=[("压缩包 / 卡片 / Mod / 插件", "*.zip *.7z *.rar *.png *.zipmod *.zipmod_ *.xltd *.dll"), ("全部文件", "*.*")],
             )
             return list(ps)
     finally:
@@ -181,7 +218,7 @@ def _pick_dialog_pywebview(win: Any, kind: str, initial_dir: str = "") -> list[s
     elif kind == "cards":
         file_types = ("卡片文件 (*.png)", "全部文件 (*.*)")
     else:
-        file_types = ("压缩包与卡片/Mod (*.zip;*.7z;*.rar;*.png;*.zipmod;*.zipmod_;*.xltd)", "全部文件 (*.*)")
+        file_types = ("压缩包与卡片/Mod/插件 (*.zip;*.7z;*.rar;*.png;*.zipmod;*.zipmod_;*.xltd;*.dll)", "全部文件 (*.*)")
 
     def _invoke_dialog() -> list[str]:
         if kind == "folder":
@@ -308,21 +345,97 @@ class SetAuthorReq(BaseModel):
     write_to_card: bool = False
 
 
+class GithubInspectReq(BaseModel):
+    url: str
+
+
+class GithubPreviewReq(BaseModel):
+    repo_url: str
+    asset_url: str
+    asset_name: str = ""
+
+
+class PluginLinkSetReq(BaseModel):
+    key: str
+    repo_url: str
+    scope: str = "rel_path"
+
+
+class PluginLinkDelReq(BaseModel):
+    key: str
+    scope: str = "rel_path"
+
+
+class PluginCheckUpdatesReq(BaseModel):
+    repo_slugs: list[str] | None = None
+
+
+class PluginUpdateReq(BaseModel):
+    repo_slug: str
+    asset_name: str | None = None
+    asset_url: str | None = None
+    allow_downgrade: bool | None = None
+    install_new_files: bool = False
+
+
+class PluginToggleReq(BaseModel):
+    rel_path: str
+    enabled: bool
+
+
+class PluginAckReleaseReq(BaseModel):
+    repo_slug: str
+    tag: str = ""
+
+
+class BackupPinReq(BaseModel):
+    pinned: bool
+
+
+class BackupCleanupReq(BaseModel):
+    include_external: bool = False
+    dry_run: bool = False
+
+
+class DerivePathsReq(BaseModel):
+    game_root: str
+
+
+class SettingsResetReq(BaseModel):
+    section: str = "all"
+    include_paths: bool = False
+
+
+class ClientLogReq(BaseModel):
+    events: list[dict[str, Any]] = []
+
+
 def create_app(
     cfg_path: Path | None = None,
     db: IndexDB | None = None,
     manual_links_path: Path | None = None,
     window_provider: Callable[[], Any] | None = None,
+    run_startup_cleanup: bool = True,
+    plugin_links_path: Path | None = None,
+    plugin_cache_path: Path | None = None,
+    logs_dir: Path | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="KKS CardModManager v2")
+    app = FastAPI(title="KKS Studio Desk")
     cpath = Path(cfg_path) if cfg_path else CONFIG_PATH
     mpath = Path(manual_links_path) if manual_links_path else MANUAL_LINKS_PATH
+    pl_path = Path(plugin_links_path) if plugin_links_path else None
+    pc_path = Path(plugin_cache_path) if plugin_cache_path else None
+    ldir = Path(logs_dir) if logs_dir else None
     index_db = db or IndexDB()
     jobs = JobManager()
     preview_allowed_dirs: list[Path] = []
     dialog_lock = threading.Lock()
     cfg_cache_lock = threading.Lock()
-    cfg_cache: dict[str, Any] = {"mtime_ns": -1, "cfg": None}
+    cfg_cache: dict[str, Any] = {"mtime_ns": -1, "cfg": None, "allowed_roots": None, "preview_ver": -1}
+    preview_ver = [0]
+    thumb_cache_dir = RUNTIME_DIR / "cache" / "thumbs"
+    startup_lock = threading.Lock()
+    startup_state: dict[str, Any] = {"done": False, "result": None}
 
     def _get_cfg() -> dict[str, Any]:
         with cfg_cache_lock:
@@ -338,11 +451,115 @@ def create_app(
             except OSError:
                 cfg_cache["mtime_ns"] = -1
             cfg_cache["cfg"] = loaded
+            cfg_cache["allowed_roots"] = None
             return loaded
 
+    def _get_thumb_allowed_roots() -> list[Path]:
+        cfg = _get_cfg()
+        with cfg_cache_lock:
+            if cfg_cache["allowed_roots"] is not None and cfg_cache["preview_ver"] == preview_ver[0]:
+                return cfg_cache["allowed_roots"]
+            pc = cfg["paths"]
+            raw_roots = [
+                pc.get("chara_female_dir"),
+                pc.get("chara_male_dir"),
+                pc.get("coordinate_dir"),
+                pc.get("scene_dir"),
+                pc.get("game_root"),
+            ]
+            resolved: list[Path] = []
+            for r in raw_roots:
+                s = str(r or "").strip()
+                if s:
+                    try:
+                        resolved.append(Path(s).resolve())
+                    except OSError:
+                        pass
+            for pr in preview_allowed_dirs:
+                try:
+                    resolved.append(pr.resolve())
+                except OSError:
+                    pass
+            cfg_cache["allowed_roots"] = resolved
+            cfg_cache["preview_ver"] = preview_ver[0]
+            return resolved
+
+    diagnostics.configure_logging(_get_cfg(), logs_dir=ldir)
+
+    @app.middleware("http")
+    async def request_audit_middleware(request: Request, call_next):
+        req_id = (request.headers.get("X-Request-ID") or "").strip()[:24] or uuid.uuid4().hex[:8]
+        path = request.url.path
+        method = request.method
+        t0 = time.monotonic()
+        with diagnostics.bind_request_id(req_id):
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                diagnostics.log_event(
+                    "server",
+                    logging.ERROR,
+                    f"HTTP {method} {path} 未捕获异常 ({elapsed_ms}ms)",
+                    extra={"method": method, "path": path, "query": str(request.url.query)[:200], "elapsed_ms": elapsed_ms},
+                    exc_info=exc,
+                )
+                return JSONResponse(
+                    status_code=500,
+                    content={"code": "internal_error", "message": f"服务器内部错误：{exc}", "request_id": req_id},
+                    headers={"X-Request-ID": req_id},
+                )
+            response.headers["X-Request-ID"] = req_id
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            cfg_now = _get_cfg()
+            d_cfg = cfg_now.get("debug") or {}
+            status_code = response.status_code
+            is_noisy_static = (
+                path.startswith("/web/")
+                or path == "/api/thumb"
+                or path == "/api/debug/client-log"
+                or path.endswith("/events")
+            )
+            if status_code >= 500:
+                diagnostics.log_event(
+                    "server",
+                    logging.ERROR,
+                    f"HTTP {method} {path} -> {status_code} ({elapsed_ms}ms)",
+                    extra={"method": method, "path": path, "status": status_code, "elapsed_ms": elapsed_ms},
+                )
+            elif status_code >= 400:
+                diagnostics.log_event(
+                    "server",
+                    logging.WARNING,
+                    f"HTTP {method} {path} -> {status_code} ({elapsed_ms}ms)",
+                    extra={"method": method, "path": path, "status": status_code, "elapsed_ms": elapsed_ms},
+                )
+            elif d_cfg.get("log_http_requests", True):
+                if not is_noisy_static:
+                    lvl = logging.DEBUG if path in ("/api/debug/logs", "/api/debug/status") else logging.INFO
+                    if d_cfg.get("enabled") or lvl >= logging.INFO:
+                        diagnostics.log_event(
+                            "server",
+                            lvl,
+                            f"HTTP {method} {path} -> {status_code} ({elapsed_ms}ms)",
+                            extra={"method": method, "path": path, "status": status_code, "elapsed_ms": elapsed_ms},
+                        )
+            return response
+
     @app.exception_handler(ToolError)
-    async def tool_error_handler(_req: Request, exc: ToolError):
-        return JSONResponse(status_code=400, content={"code": exc.code, "message": exc.message})
+    async def tool_error_handler(req: Request, exc: ToolError):
+        req_id = diagnostics.REQUEST_ID_VAR.get("")
+        diagnostics.log_event(
+            "server",
+            logging.WARNING,
+            f"业务错误 [{exc.code}] {req.method} {req.url.path}: {exc.message}",
+            extra={"code": exc.code, "path": req.url.path, "method": req.method},
+        )
+        return JSONResponse(
+            status_code=400,
+            content={"code": exc.code, "message": exc.message, "request_id": req_id},
+            headers={"X-Request-ID": req_id} if req_id else None,
+        )
 
     if WEB_DIR.is_dir():
         app.mount("/web", StaticFiles(directory=str(WEB_DIR)), name="web")
@@ -357,8 +574,34 @@ def create_app(
     @app.get("/api/bootstrap")
     def bootstrap():
         cfg = _get_cfg()
+        cleanup_res = None
+        if run_startup_cleanup:
+            with startup_lock:
+                if not startup_state["done"]:
+                    startup_state["done"] = True
+                    b_cfg = cfg.get("backups") or {}
+                    if (
+                        b_cfg.get("auto_cleanup_enabled", True)
+                        and b_cfg.get("auto_cleanup_on_startup", True)
+                        and int(b_cfg.get("retention_days", 30)) > 0
+                    ):
+                        try:
+                            cleanup_res = backups.cleanup_expired_backups(cfg, include_external=False, dry_run=False)
+                        except Exception as exc:
+                            cleanup_res = {"error": str(exc), "deleted": [], "freed_bytes": 0}
+                    startup_state["result"] = cleanup_res
         stats = index_db.get_stats()
-        return {"config": cfg, "stats": stats, "version": "2.0.0"}
+        backup_summary = backups.list_backups(cfg)["summary"]
+        return {
+            "config": cfg,
+            "stats": stats,
+            "version": diagnostics.APP_VERSION,
+            "system_language": detect_os_language(),
+            "startup_cleanup": cleanup_res,
+            "backup_summary": backup_summary,
+            "path_status": validate_paths(cfg),
+            "debug_status": diagnostics.get_diagnostics_status(ldir),
+        }
 
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: str):
@@ -447,7 +690,7 @@ def create_app(
     @app.post("/api/import/upload")
     async def import_upload(files: list[UploadFile] = File(...)):
         """浏览器模式兜底：接收拖拽上传的临时文件后走同一预览逻辑。"""
-        tmp_dir = Path(tempfile.mkdtemp(prefix="kks_upload_"))
+        tmp_dir = Path(tempfile.mkdtemp(prefix="kks_upload_", dir=str(temp_root())))
         saved: list[str] = []
         for uf in files:
             safe_name = Path(uf.filename or "upload.bin").name
@@ -487,6 +730,35 @@ def create_app(
     @app.delete("/api/import/session/{session_id}")
     def import_discard(session_id: str):
         return {"discarded": importer.discard_session(session_id)}
+
+    @app.post("/api/import/github-inspect")
+    def import_github_inspect(req: GithubInspectReq):
+        cfg = _get_cfg()
+        return plugins.fetch_github_release_for_import(req.url, cfg)
+
+    @app.post("/api/import/github-preview")
+    def import_github_preview(req: GithubPreviewReq):
+        def task(progress):
+            cfg = _get_cfg()
+            dl_path = plugins.download_github_asset_to_temp(
+                req.asset_url,
+                req.asset_name or "plugin.zip",
+                cfg,
+                progress_cb=progress,
+            )
+            try:
+                return importer.preview_import(
+                    [str(dl_path)],
+                    cfg,
+                    index_db,
+                    progress_cb=progress,
+                    preset_repo_url=req.repo_url,
+                )
+            finally:
+                shutil.rmtree(dl_path.parent, ignore_errors=True)
+
+        jid = jobs.start("从 GitHub 导入插件预览", task)
+        return {"job_id": jid}
 
     # -------------------- 模块 2：卡片画廊 --------------------
 
@@ -529,26 +801,34 @@ def create_app(
         )
 
     @app.get("/api/thumb")
-    def card_thumb(path: str = Query(...)):
+    def card_thumb(request: Request, path: str = Query(...), w: int = Query(0, ge=0, le=1200)):
         p = Path(path)
-        if not p.is_file():
+        try:
+            st = p.stat()
+            if not p.is_file():
+                raise HTTPException(status_code=404, detail="file_not_found")
+        except OSError:
             raise HTTPException(status_code=404, detail="file_not_found")
-        cfg = _get_cfg()
-        pc = cfg["paths"]
-        allowed = [
-            Path(pc["chara_female_dir"]),
-            Path(pc["chara_male_dir"]),
-            Path(pc["coordinate_dir"]),
-            Path(pc["scene_dir"]),
-            Path(pc["game_root"]),
-            *preview_allowed_dirs,
-        ]
+        allowed = _get_thumb_allowed_roots()
         if not any(is_subpath(p, r) for r in allowed):
             raise HTTPException(status_code=403, detail="path_forbidden")
+
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}-{w}"'
+        headers = {"Cache-Control": "public, max-age=86400", "ETag": etag}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+
+        if w > 0:
+            res = read_thumbnail_resized(p, w, thumb_cache_dir)
+            if not res:
+                raise HTTPException(status_code=404, detail="no_thumbnail")
+            data, media_type = res
+            return Response(content=data, media_type=media_type, headers=headers)
+
         data = read_thumbnail_bytes(p)
         if not data:
             raise HTTPException(status_code=404, detail="no_thumbnail")
-        return Response(content=data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+        return Response(content=data, media_type="image/png", headers=headers)
 
     # -------------------- 模块 3：整理与去重 --------------------
 
@@ -561,6 +841,7 @@ def create_app(
                 preview_allowed_dirs.append(rp)
                 if len(preview_allowed_dirs) > 16:
                     preview_allowed_dirs.pop(0)
+                preview_ver[0] += 1
 
         def task(progress):
             cfg = _get_cfg()
@@ -698,6 +979,109 @@ def create_app(
         cfg = _get_cfg()
         return converter.apply_convert(req.paths, req.target, req.output_dir, cfg)
 
+    # -------------------- 模块 5：插件管理 --------------------
+
+    @app.get("/api/plugins")
+    def plugins_list(include_libs: bool = Query(False)):
+        cfg = _get_cfg()
+        return plugins.scan_local_plugins(
+            cfg,
+            include_libs=include_libs,
+            links_path=pl_path,
+            cache_path=pc_path,
+        )
+
+    @app.post("/api/plugins/link")
+    def plugins_set_link(req: PluginLinkSetReq):
+        return plugins.set_plugin_repo_link(req.key, req.repo_url, scope=req.scope, path=pl_path)
+
+    @app.delete("/api/plugins/link")
+    def plugins_del_link(req: PluginLinkDelReq):
+        return plugins.remove_plugin_repo_link(req.key, scope=req.scope, path=pl_path)
+
+    @app.post("/api/plugins/check-updates")
+    def plugins_check_updates(req: PluginCheckUpdatesReq):
+        def task(progress):
+            cfg = _get_cfg()
+            return plugins.check_plugin_updates(
+                cfg,
+                repo_slugs=req.repo_slugs,
+                progress_cb=progress,
+                links_path=pl_path,
+                cache_path=pc_path,
+            )
+
+        jid = jobs.start("检查插件 GitHub 更新", task)
+        return {"job_id": jid}
+
+    @app.post("/api/plugins/update")
+    def plugins_apply_update(req: PluginUpdateReq):
+        def task(progress):
+            cfg = _get_cfg()
+            return plugins.apply_plugin_update(
+                cfg,
+                repo_slug=req.repo_slug,
+                asset_name=req.asset_name,
+                asset_url=req.asset_url,
+                allow_downgrade=req.allow_downgrade,
+                install_new_files=req.install_new_files,
+                progress_cb=progress,
+                links_path=pl_path,
+                cache_path=pc_path,
+            )
+
+        jid = jobs.start(f"更新插件 {req.repo_slug}", task)
+        return {"job_id": jid}
+
+    @app.post("/api/plugins/toggle")
+    def plugins_toggle(req: PluginToggleReq):
+        cfg = _get_cfg()
+        return plugins.toggle_plugin_enabled(cfg, req.rel_path, req.enabled)
+
+    @app.post("/api/plugins/ack-release")
+    def plugins_ack_release(req: PluginAckReleaseReq):
+        return plugins.ack_plugin_release(req.repo_slug, req.tag, cache_path=pc_path)
+
+    # -------------------- 模块 7：备份管理 --------------------
+
+    @app.get("/api/backups")
+    def backups_list():
+        cfg = _get_cfg()
+        return backups.list_backups(cfg)
+
+    @app.get("/api/backups/{name}")
+    def backups_detail(name: str):
+        cfg = _get_cfg()
+        return backups.get_backup_detail(cfg, name)
+
+    @app.post("/api/backups/{name}/pin")
+    def backups_pin(name: str, req: BackupPinReq):
+        cfg = _get_cfg()
+        return backups.set_backup_pinned(cfg, name, req.pinned)
+
+    @app.delete("/api/backups/{name}")
+    def backups_delete(name: str, permanent: bool | None = Query(None)):
+        cfg = _get_cfg()
+        return backups.delete_backup(cfg, name, permanent=permanent)
+
+    @app.post("/api/backups/cleanup")
+    def backups_cleanup(req: BackupCleanupReq):
+        cfg = _get_cfg()
+        return backups.cleanup_expired_backups(
+            cfg,
+            include_external=req.include_external,
+            dry_run=req.dry_run,
+        )
+
+    @app.post("/api/backups/{name}/restore")
+    def backups_restore(name: str):
+        def task(progress):
+            cfg = _get_cfg()
+            return backups.restore_backup(cfg, name, progress_cb=progress)
+
+        jid = jobs.start(f"还原备份 {name}", task)
+        return {"job_id": jid}
+
     # -------------------- 设置 & Shell --------------------
 
     @app.get("/api/settings")
@@ -706,6 +1090,11 @@ def create_app(
 
     @app.put("/api/settings")
     def put_settings(payload: dict[str, Any]):
+        if not isinstance(payload, dict):
+            raise ToolError("invalid_settings", "配置格式必须为 JSON 对象")
+        authors = payload.get("authors")
+        if isinstance(authors, dict) and "aliases" in authors and not isinstance(authors["aliases"], dict):
+            raise ToolError("invalid_aliases", "authors.aliases 必须是键值对对象")
         saved = save_config(payload, cpath)
         with cfg_cache_lock:
             try:
@@ -713,7 +1102,139 @@ def create_app(
             except OSError:
                 cfg_cache["mtime_ns"] = -1
             cfg_cache["cfg"] = saved
+        diagnostics.configure_logging(saved, logs_dir=ldir)
+        diagnostics.log_event("server", logging.INFO, "系统设置已更新并落盘")
         return saved
+
+    @app.post("/api/settings/derive-paths")
+    def settings_derive_paths(req: DerivePathsReq):
+        return {"paths": derive_paths_from_game_root(req.game_root)}
+
+    @app.get("/api/settings/validate")
+    def settings_validate():
+        return {"path_status": validate_paths(_get_cfg())}
+
+    @app.post("/api/settings/reset")
+    def settings_reset(req: SettingsResetReq):
+        cur = _get_cfg()
+        sec = (req.section or "all").strip()
+        if sec == "all":
+            next_cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+            if not req.include_paths:
+                next_cfg["paths"] = cur.get("paths") or next_cfg["paths"]
+        elif sec in DEFAULT_CONFIG:
+            next_cfg = {**cur, sec: json.loads(json.dumps(DEFAULT_CONFIG[sec]))}
+        else:
+            raise ToolError("invalid_section", f"未知设置分组：{sec}")
+        saved = save_config(next_cfg, cpath)
+        with cfg_cache_lock:
+            try:
+                cfg_cache["mtime_ns"] = cpath.stat().st_mtime_ns if cpath.is_file() else -2
+            except OSError:
+                cfg_cache["mtime_ns"] = -1
+            cfg_cache["cfg"] = saved
+        diagnostics.configure_logging(saved, logs_dir=ldir)
+        diagnostics.log_event("server", logging.INFO, f"系统设置已重置（section={sec}, include_paths={req.include_paths}）")
+        return saved
+
+    # -------------------- 诊断与日志 --------------------
+
+    @app.get("/api/debug/status")
+    def debug_status():
+        return diagnostics.get_diagnostics_status(ldir)
+
+    @app.get("/api/debug/logs")
+    def debug_logs(
+        level: str = Query(""),
+        logger: str = Query(""),
+        q: str = Query(""),
+        limit: int = Query(200, ge=10, le=1000),
+    ):
+        return diagnostics.read_log_events(
+            logs_dir=ldir,
+            level=level,
+            logger_filter=logger,
+            q=q,
+            limit=limit,
+        )
+
+    @app.post("/api/debug/client-log")
+    def debug_client_log(req: ClientLogReq):
+        accepted = diagnostics.record_frontend_events(req.events, _get_cfg())
+        return {"ok": True, "accepted": accepted}
+
+    @app.post("/api/debug/clear-logs")
+    def debug_clear_logs():
+        return diagnostics.clear_logs(_get_cfg(), logs_dir=ldir)
+
+    @app.get("/api/debug/report-md")
+    def debug_report_md():
+        cfg = _get_cfg()
+        return {
+            "markdown": diagnostics.build_bug_report_markdown(
+                cfg,
+                stats=index_db.get_stats(),
+                logs_dir=ldir,
+            )
+        }
+
+    def _collect_plugin_summary_safe(cfg: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            sc = plugins.scan_local_plugins(cfg, include_libs=False, links_path=pl_path, cache_path=pc_path)
+            return {
+                "bepinex_exists": sc.get("bepinex_exists"),
+                "summary": sc.get("summary"),
+                "error_repos": [
+                    {"repo_slug": r["repo_slug"], "error": r.get("error")}
+                    for r in (sc.get("repos") or [])
+                    if r.get("error")
+                ],
+                "needs_review_repos": [
+                    {"repo_slug": r["repo_slug"], "match_method": r.get("match_method"), "match_note": r.get("match_note")}
+                    for r in (sc.get("repos") or [])
+                    if r.get("update_status") == "needs_review"
+                ],
+            }
+        except Exception as exc:
+            diagnostics.log_event("diagnostics", logging.WARNING, f"采集插件摘要失败：{exc}")
+            return None
+
+    @app.post("/api/debug/bundle-save")
+    def debug_bundle_save():
+        cfg = _get_cfg()
+        bundle = diagnostics.build_diagnostic_bundle(
+            cfg,
+            stats=index_db.get_stats(),
+            path_status=validate_paths(cfg),
+            plugin_summary=_collect_plugin_summary_safe(cfg),
+            logs_dir=ldir,
+            save_to_disk=True,
+        )
+        return {
+            "ok": True,
+            "filename": bundle["filename"],
+            "saved_path": bundle["saved_path"],
+            "size_bytes": bundle["size_bytes"],
+            "included_files": bundle["included_files"],
+            "sanitized": bundle["sanitized"],
+        }
+
+    @app.get("/api/debug/bundle")
+    def debug_bundle_download():
+        cfg = _get_cfg()
+        bundle = diagnostics.build_diagnostic_bundle(
+            cfg,
+            stats=index_db.get_stats(),
+            path_status=validate_paths(cfg),
+            plugin_summary=_collect_plugin_summary_safe(cfg),
+            logs_dir=ldir,
+            save_to_disk=False,
+        )
+        return Response(
+            content=bundle["bytes"],
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{bundle["filename"]}"'},
+        )
 
     @app.post("/api/shell/open")
     def shell_open(req: ShellOpenReq):

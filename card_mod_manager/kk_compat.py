@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+from . import diagnostics
 from .config import load_config
 from .index_db import IndexDB
 from .parsers import is_kks_loadable, read_zipmod_manifest
@@ -387,6 +389,12 @@ def apply_kk_compat(
     (session_root / "kk_compat_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2),
         encoding="utf-8",
+    )
+    diagnostics.log_event(
+        "kk_compat",
+        logging.WARNING if failed else logging.INFO,
+        f"纯 KK 兼容修复完成：成功 {len(patched)}，跳过 {len(skipped)}，失败 {len(failed)}",
+        extra={"patched": len(patched), "skipped": len(skipped), "failed": len(failed)},
     )
     return report
 

@@ -7,8 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Planned
-- BepInEx plugin management (`BepInEx/plugins/` & `patchers/` scanning, enable/disable toggle, version conflict checks, and backup/quarantine).
+## [2.2.0] - 2026-12-16
+
+### Added
+- **Rebrand to KKS Studio Desk**: Unified display name (`KKS Studio Desk`), subtitle (`CARD · MOD · PLUGIN`), crisp 1.5px geometric SVG brand emblem (fixing the old `CMM` border overflow), multi-resolution `assets/KKS-Studio-Desk.ico`, and `kks-studio-desk` CLI alias (keeping `card_mod_manager` package and legacy `*_CardModManager_*` backup recognition backward-compatible).
+- **4-Language i18n & OS Auto-Detection**: Full UI localization for Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), English (`en`), and Japanese (`ja`), defaulting to the Windows OS UI language (`ui.language = "auto"`) with instant live switching in Settings.
+- **Zero-Litter Portable Executables (`win-x64` / `win-x86` / `win-arm64`)**: Added `scripts/build_portable.py` and `.github/workflows/release.yml` to publish self-contained `--onedir` portable `.zip` releases + `SHA256SUMS.txt`. All config, logs, caches, staging temp dirs, and `WEBVIEW2_USER_DATA_FOLDER` stay strictly inside the application folder with zero writes to `%LOCALAPPDATA%` or `%TEMP%`.
+- **4-Layer Plugin Update Verification**: Added `ignored`/`installed` receipts, per-asset matching, HTTP Range ZIP Central Directory CRC-32 verification, and `needs_review` states, plus default-collapsed repo cards with visibility filter chips.
+- **Strict Debug Mode & Diagnostic Bundle**: Added Settings `Debug & Logs` tab with dual-sink rotating logs (`app.log` + `events.jsonl`), live viewer, redacted Markdown summary, and one-click sanitized `.zip` Bug Diagnostic Bundle export.
+- **Performance Benchmark Tooling**: Added read-only `scripts/bench_perf.py` for before/after latency & payload profiling.
+
+### Changed & Optimized
+- **Entry-Level Laptop Performance Overhaul**:
+  - **SQLite Engine**: Thread-local connection reuse, single-time WAL setup, low-RAM PRAGMAs, composite covering indexes, SQL pushdown + `PRAGMA data_version`-guarded missing-mod caching (reducing real-library `scene` missing sort from ~839 ms to ~4 ms and missing-mod scan from ~181 ms to ~0.5 ms), chunked sync commits, and batched author updates.
+  - **Plugin Scanner**: Recursive `os.scandir` + persisted `(rel_path, size, mtime_ns)` DLL metadata cache + `LogOutput.log`/`plugin_catalog.json` mtime caching (reducing repeat plugin tab scans from ~492 ms to ~17 ms).
+  - **Thumbnails & Cold Start**: Added `?w=320` WebP/JPEG disk-cached grid thumbnails (cutting transfer size by ~92%) with `ETag`/`304 Not Modified` and cached allowed-root resolution; lazy-loaded `kkloader` and `Pillow`.
+  - **Frontend Rendering & Deduplication**: Debounced partial list rendering + container event delegation across Gallery, Plugins, Backups, Missing, and Settings Debug logs; added CSS `content-visibility: auto`, removed idle GPU `will-change` layers and forced reflows, and consolidated shared JS/CSS helpers.
+- **Copy Polish**: Refined all Chinese/multilingual UI copy and README documentation to remove awkward phrasing.
+
+### Fixed
+- **Existing-Files-Only Plugin Archive Updates**: Updating a plugin from a bundle archive now only updates already-installed files (including cross-subdirectory DLL relocation for HF Patch folder layouts and `.disabled`/`.dl_` states) instead of installing unrelated new plugins by default, with an explicit opt-in checkbox when new files are desired.
+- **Unsupported Package Guard**: Blocked `.nupkg` / NuGet package assets and improved `AssimpNetter` dependency library classification across both backend and frontend.
+- **Modal & Background Job Stability**: Fixed modal close/cancel click cancellation during pointer drags, and isolated cross-view background jobs so switching tabs never clobbers the active view.
+
+## [2.1.0] - 2026-12-16
+
+### Added
+- **BepInEx Plugin Management (`05`)**: Pure-offline local scanner for `BepInEx/plugins` and `BepInEx/patchers` (`.dll` & `.dll.disabled`), pure-Python PE `VS_VERSION_INFO` and embedded GitHub URL extractor, library DLL filter, 3-tier repo mapping (`user > embedded > catalog`), repo-grouped & flat DLL views with clickable GitHub links, inline repo binding (`runtime/plugin_links.json`), on-demand manual update checks (ETag/Token/proxy/rate-limit), filtered `BepInEx` pre-update backup, anti-downgrade protection, `BepInEx/config/*.cfg` preservation, and `.dll.disabled` enable/disable toggles.
+- **Unified Plugin Ingestion in Smart Import (`01`)**: Supports `.dll` and `BepInEx/` archives with companion files, inline editable target path & GitHub repo binding (with per-origin batch fill), plus a manual **Import from GitHub Repo/Release** modal flow.
+- **Backup Archive & Restore Center (`07`)**: Distinguishes managed sessions (`.cmm_backup.json` / `*_CardModManager_*`) from external unmanaged folders, supports pin/unpin permanent retention, detail inspection drawer with exclusion statistics, one-click restore (`bepinex_snapshot` with automatic `bepinex_pre_restore` snapshot and non-overwriting `quarantine_files` restore), and default 30-day startup/manual cleanup to Windows Recycle Bin (`SHFileOperationW`).
+- **Full 5-Tab Settings Workbench (`08`)**: Upgraded from a narrow modal to a widescreen 5-tab settings page (`Paths & Derive`, `Plugins & GitHub`, `Backups & Cleanup`, `Sources / Authors / UI`, and a red-zone `Danger Settings` panel requiring secondary confirmation for each of 5 opt-in overrides, while keeping `never_overwrite` and same-library zipmod `move`-only permanently locked).
+- **Unified Archival Editorial UI**: Harmonized all 8 views (`01`–`08`) with shared semantic CSS components, zero-Emoji 1.5px linear SVG icons, and verified light/darkroom contrast.
 
 ## [2.0.0] - 2026-12-15
 

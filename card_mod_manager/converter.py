@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from pathlib import Path
 from typing import Any
 
 from kkloader import KoikatuCharaData
 
+from . import diagnostics
 from .parsers import inspect_card
 from .safety import ToolError, safe_target
 
@@ -170,10 +172,17 @@ def apply_convert(
         except Exception as e:
             results.append({"source": str(p), "name": p.name, "status": "failed", "verdict": "fail", "error": str(e)})
 
-    return {
+    out = {
         "target": target,
         "output_dir": str(out_root),
         "converted": sum(1 for r in results if r["status"] == "converted"),
         "failed": sum(1 for r in results if r["status"] == "failed"),
         "results": results,
     }
+    diagnostics.log_event(
+        "converter",
+        logging.WARNING if out["failed"] else logging.INFO,
+        f"卡片转换完成（target={target}）：成功 {out['converted']}，失败 {out['failed']}",
+        extra={"target": target, "converted": out["converted"], "failed": out["failed"]},
+    )
+    return out

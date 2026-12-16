@@ -1,6 +1,7 @@
 """统一 SQLite WAL 增量索引：支撑万级 zipmod / 卡片秒级同步、画廊分页、查重与缺失诊断。"""
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import os
 import sqlite3
@@ -120,23 +121,100 @@ class IndexDB:
         self.db_path = Path(db_path) if db_path else (RUNTIME_DIR / "index.sqlite")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._local = threading.local()
+        self._conns: list[sqlite3.Connection] = []
+        self._write_seq = 0
+        self._query_cache: dict[str, Any] = {"key": None, "card_miss": {}, "missing_mods": {}}
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-16384")
+        conn.execute("PRAGMA mmap_size=67108864")
+        conn.execute("PRAGMA busy_timeout=5000")
+        self._local.conn = conn
+        with self._lock:
+            self._conns.append(conn)
         return conn
+
+    def close(self) -> None:
+        """关闭本实例持有的全部 SQLite 连接。"""
+        with self._lock:
+            for c in self._conns:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            self._conns.clear()
+        self._local = threading.local()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(mods)")}
             if "kks_loadable" not in cols:
                 conn.execute("ALTER TABLE mods ADD COLUMN kks_loadable INTEGER NOT NULL DEFAULT 1")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_kks ON mods(kks_loadable)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_guid_active ON mods(guid_lower, kks_loadable, parse_error)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_active_guid ON mods(kks_loadable, parse_error, guid_lower)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_type_mtime ON cards(card_type, mtime_ns DESC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_type_folder_mtime ON cards(card_type, folder_name, mtime_ns DESC)")
             conn.commit()
+
+    def _bump_write_seq(self) -> None:
+        with self._lock:
+            self._write_seq += 1
+            self._query_cache = {"key": None, "card_miss": {}, "missing_mods": {}}
+
+    def _cache_version(self, conn: sqlite3.Connection) -> tuple[int, int]:
+        dv = int(conn.execute("PRAGMA data_version").fetchone()[0])
+        return (self._write_seq, dv)
+
+    def _get_card_missing_map(self, conn: sqlite3.Connection, card_type: str) -> dict[str, int]:
+        ver = self._cache_version(conn)
+        with self._lock:
+            if self._query_cache["key"] != ver:
+                self._query_cache = {"key": ver, "card_miss": {}, "missing_mods": {}}
+            cached = self._query_cache["card_miss"].get(card_type)
+            if cached is not None:
+                return cached
+        miss_map = {
+            r[0]: int(r[1])
+            for r in conn.execute(
+                """
+                SELECT d.card_path, COUNT(*) AS mc
+                FROM card_deps d
+                JOIN cards c ON c.path = d.card_path
+                WHERE c.card_type = ?
+                  AND d.mod_guid_lower != ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM mods m
+                      WHERE m.guid_lower = d.mod_guid_lower
+                        AND m.kks_loadable = 1
+                        AND m.parse_error = ''
+                  )
+                GROUP BY d.card_path
+                """,
+                (card_type,),
+            )
+        }
+        with self._lock:
+            if self._query_cache["key"] == ver:
+                self._query_cache["card_miss"][card_type] = miss_map
+        return miss_map
 
     def _set_meta(self, conn: sqlite3.Connection, key: str, value: str) -> None:
         conn.execute(
@@ -182,7 +260,13 @@ class IndexDB:
         if progress_cb:
             progress_cb(0, max(total, 1), f"发现 {len(found)} 个 zipmod，需更新 {total} 个")
 
-        parsed_rows: list[tuple[Any, ...]] = []
+        updated_total = 0
+        chunk_size = 256
+        if removed:
+            with self._lock, self._connect() as conn:
+                conn.executemany("DELETE FROM mods WHERE path=?", [(p,) for p in removed])
+                conn.commit()
+
         if changed:
             def _parse_one(item: tuple[str, int, int]) -> tuple[Any, ...]:
                 rp, sz, mt = item
@@ -196,37 +280,42 @@ class IndexDB:
                     "", scope, info["parse_error"] or "",
                 )
 
+            upsert_sql = """
+                INSERT INTO mods(path, name, size, mtime_ns, guid, guid_lower, version,
+                                 mod_name, author, game, kks_loadable, content_hash, scope, parse_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
+                    guid=excluded.guid, guid_lower=excluded.guid_lower, version=excluded.version,
+                    mod_name=excluded.mod_name, author=excluded.author, game=excluded.game,
+                    kks_loadable=excluded.kks_loadable, content_hash=excluded.content_hash,
+                    scope=excluded.scope, parse_error=excluded.parse_error
+            """
+            done_cnt = 0
             with ThreadPoolExecutor(max_workers=3) as ex:
-                for idx, row in enumerate(ex.map(_parse_one, changed), 1):
-                    parsed_rows.append(row)
-                    if idx % 20 == 0:
-                        time.sleep(0)
-                    if progress_cb and (idx % 50 == 0 or idx == total):
-                        progress_cb(idx, total, f"索引 zipmod {idx}/{total}")
+                for start in range(0, total, chunk_size):
+                    batch = changed[start : start + chunk_size]
+                    parsed_chunk: list[tuple[Any, ...]] = []
+                    for row in ex.map(_parse_one, batch):
+                        parsed_chunk.append(row)
+                        done_cnt += 1
+                        if done_cnt % 20 == 0:
+                            time.sleep(0)
+                        if progress_cb and (done_cnt % 50 == 0 or done_cnt == total):
+                            progress_cb(done_cnt, total, f"索引 zipmod {done_cnt}/{total}")
+                    if parsed_chunk:
+                        with self._lock, self._connect() as conn:
+                            conn.executemany(upsert_sql, parsed_chunk)
+                            conn.commit()
+                        updated_total += len(parsed_chunk)
 
         with self._lock, self._connect() as conn:
-            if removed:
-                conn.executemany("DELETE FROM mods WHERE path=?", [(p,) for p in removed])
-            if parsed_rows:
-                conn.executemany(
-                    """
-                    INSERT INTO mods(path, name, size, mtime_ns, guid, guid_lower, version,
-                                     mod_name, author, game, kks_loadable, content_hash, scope, parse_error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(path) DO UPDATE SET
-                        name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
-                        guid=excluded.guid, guid_lower=excluded.guid_lower, version=excluded.version,
-                        mod_name=excluded.mod_name, author=excluded.author, game=excluded.game,
-                        kks_loadable=excluded.kks_loadable, content_hash=excluded.content_hash,
-                        scope=excluded.scope, parse_error=excluded.parse_error
-                    """,
-                    parsed_rows,
-                )
             self._set_meta(conn, "mods_schema_version", MODS_SCHEMA_VERSION)
             self._set_meta(conn, "last_mods_sync", dt.datetime.now().isoformat(timespec="seconds"))
             conn.commit()
+        self._bump_write_seq()
 
-        return {"total": len(found), "updated": len(parsed_rows), "removed": len(removed)}
+        return {"total": len(found), "updated": updated_total, "removed": len(removed)}
 
     # -------------------- 增量同步：卡片 --------------------
 
@@ -270,9 +359,13 @@ class IndexDB:
         if progress_cb:
             progress_cb(0, max(total, 1), f"发现 {len(found)} 张卡片，需更新 {total} 张")
 
-        card_rows: list[tuple[Any, ...]] = []
-        dep_rows: list[tuple[str, str, str]] = []
-        updated_paths: list[tuple[str]] = []
+        updated_total = 0
+        chunk_size = 256
+        if removed:
+            with self._lock, self._connect() as conn:
+                conn.executemany("DELETE FROM cards WHERE path=?", [(p,) for p in removed])
+                conn.executemany("DELETE FROM card_deps WHERE card_path=?", [(p,) for p in removed])
+                conn.commit()
 
         if changed:
             def _parse_card(item: tuple[str, int, int]) -> tuple[str, tuple[Any, ...], list[tuple[str, str, str]]]:
@@ -301,48 +394,54 @@ class IndexDB:
                 drows = [(rp, g, g.lower()) for g in info.get("mod_ids", []) if g.strip()]
                 return rp, crow, drows
 
+            upsert_card_sql = """
+                INSERT INTO cards(path, name, size, mtime_ns, card_type, game, display_name,
+                                  author, author_source, folder_name, payload_sha256, mod_count, parse_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
+                    card_type=excluded.card_type, game=excluded.game,
+                    display_name=excluded.display_name, author=excluded.author,
+                    author_source=excluded.author_source, folder_name=excluded.folder_name,
+                    payload_sha256=excluded.payload_sha256, mod_count=excluded.mod_count,
+                    parse_error=excluded.parse_error
+            """
+            done_cnt = 0
             with ThreadPoolExecutor(max_workers=3) as ex:
-                for idx, (rp, crow, drows) in enumerate(ex.map(_parse_card, changed), 1):
-                    updated_paths.append((rp,))
-                    card_rows.append(crow)
-                    dep_rows.extend(drows)
-                    if idx % 10 == 0:
-                        time.sleep(0)
-                    if progress_cb and (idx % 40 == 0 or idx == total):
-                        progress_cb(idx, total, f"索引卡片 {idx}/{total}")
+                for start in range(0, total, chunk_size):
+                    batch = changed[start : start + chunk_size]
+                    updated_paths: list[tuple[str]] = []
+                    card_rows: list[tuple[Any, ...]] = []
+                    dep_rows: list[tuple[str, str, str]] = []
+                    for rp, crow, drows in ex.map(_parse_card, batch):
+                        updated_paths.append((rp,))
+                        card_rows.append(crow)
+                        dep_rows.extend(drows)
+                        done_cnt += 1
+                        if done_cnt % 10 == 0:
+                            time.sleep(0)
+                        if progress_cb and (done_cnt % 40 == 0 or done_cnt == total):
+                            progress_cb(done_cnt, total, f"索引卡片 {done_cnt}/{total}")
+                    if updated_paths:
+                        with self._lock, self._connect() as conn:
+                            conn.executemany("DELETE FROM card_deps WHERE card_path=?", updated_paths)
+                            conn.executemany(upsert_card_sql, card_rows)
+                            if dep_rows:
+                                conn.executemany(
+                                    "INSERT OR IGNORE INTO card_deps(card_path, mod_guid, mod_guid_lower) VALUES (?, ?, ?)",
+                                    dep_rows,
+                                )
+                            conn.commit()
+                        updated_total += len(card_rows)
 
         with self._lock, self._connect() as conn:
-            if removed:
-                conn.executemany("DELETE FROM cards WHERE path=?", [(p,) for p in removed])
-                conn.executemany("DELETE FROM card_deps WHERE card_path=?", [(p,) for p in removed])
-            if updated_paths:
-                conn.executemany("DELETE FROM card_deps WHERE card_path=?", updated_paths)
-                conn.executemany(
-                    """
-                    INSERT INTO cards(path, name, size, mtime_ns, card_type, game, display_name,
-                                      author, author_source, folder_name, payload_sha256, mod_count, parse_error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(path) DO UPDATE SET
-                        name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
-                        card_type=excluded.card_type, game=excluded.game,
-                        display_name=excluded.display_name, author=excluded.author,
-                        author_source=excluded.author_source, folder_name=excluded.folder_name,
-                        payload_sha256=excluded.payload_sha256, mod_count=excluded.mod_count,
-                        parse_error=excluded.parse_error
-                    """,
-                    card_rows,
-                )
-                if dep_rows:
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO card_deps(card_path, mod_guid, mod_guid_lower) VALUES (?, ?, ?)",
-                        dep_rows,
-                    )
             if include_scenes:
                 self._set_meta(conn, "scene_parser_version", SCENE_PARSER_VERSION)
             self._set_meta(conn, "last_cards_sync", dt.datetime.now().isoformat(timespec="seconds"))
             conn.commit()
+        self._bump_write_seq()
 
-        return {"total": len(found), "updated": len(card_rows), "removed": len(removed)}
+        return {"total": len(found), "updated": updated_total, "removed": len(removed)}
 
     # -------------------- 单条实时变更 --------------------
 
@@ -373,12 +472,14 @@ class IndexDB:
                 ),
             )
             conn.commit()
+        self._bump_write_seq()
 
     def delete_mod(self, path: Path | str) -> None:
         rp = str(Path(path).resolve()) if Path(path).exists() else str(path)
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM mods WHERE path=? OR path=?", (str(path), rp))
             conn.commit()
+        self._bump_write_seq()
 
     def list_mod_filename_guids(self) -> list[tuple[str, str]]:
         """返回已索引 zipmod 的 (文件名, GUID) 列表，供下载前去误匹配使用。"""
@@ -429,6 +530,7 @@ class IndexDB:
                     drows,
                 )
             conn.commit()
+        self._bump_write_seq()
 
     def delete_card(self, path: Path | str) -> None:
         rp = str(Path(path).resolve()) if Path(path).exists() else str(path)
@@ -436,6 +538,7 @@ class IndexDB:
             conn.execute("DELETE FROM cards WHERE path=? OR path=?", (str(path), rp))
             conn.execute("DELETE FROM card_deps WHERE card_path=? OR card_path=?", (str(path), rp))
             conn.commit()
+        self._bump_write_seq()
 
     def set_cards_author(
         self,
@@ -485,6 +588,7 @@ class IndexDB:
         written_count = 0
         skipped_write_count = 0
 
+        db_pending: list[dict[str, Any]] = []
         for raw_p in paths:
             src = Path(raw_p)
             try:
@@ -528,69 +632,98 @@ class IndexDB:
 
                 new_rp = str(new_path.resolve())
                 st = new_path.stat()
-
-                with self._lock, self._connect() as conn:
-                    row = conn.execute("SELECT payload_sha256 FROM cards WHERE path=? OR path=?", (old_rp, str(src))).fetchone()
-                    sha = new_sha or (row["payload_sha256"] if row else "")
-                    if not row:
-                        info = inspect_card(new_path, cfg, include_deps=True)
-                        sha = new_sha or info.get("payload_sha256", "")
-                        conn.execute(
-                            """
-                            INSERT INTO cards(path, name, size, mtime_ns, card_type, game, display_name,
-                                              author, author_source, folder_name, payload_sha256, mod_count, parse_error)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                new_rp, new_path.name, st.st_size, st.st_mtime_ns,
-                                info["card_type"], info.get("game", ""), info.get("display_name", new_path.stem),
-                                author_raw, new_author_src, folder_name, sha,
-                                len(info.get("mod_ids", [])), info.get("parse_error") or "",
-                            ),
-                        )
-                        drows = [(new_rp, g, g.lower()) for g in info.get("mod_ids", []) if g.strip()]
-                        if drows:
-                            conn.executemany(
-                                "INSERT OR IGNORE INTO card_deps(card_path, mod_guid, mod_guid_lower) VALUES (?, ?, ?)",
-                                drows,
-                            )
-                    else:
-                        conn.execute(
-                            """
-                            UPDATE cards
-                            SET path=?, name=?, size=?, mtime_ns=?, author=?, author_source=?, folder_name=?, payload_sha256=?
-                            WHERE path=? OR path=?
-                            """,
-                            (new_rp, new_path.name, st.st_size, st.st_mtime_ns, author_raw, new_author_src, folder_name, sha, old_rp, str(src)),
-                        )
-                        if new_rp != old_rp:
-                            conn.execute("UPDATE card_deps SET card_path=? WHERE card_path=?", (new_rp, old_rp))
-
-                    keys = [os.path.normcase(new_rp)]
-                    if sha:
-                        keys.append(sha)
-                    for ck in keys:
-                        conn.execute(
-                            """
-                            INSERT INTO manual_authors(card_key, author, folder_name, updated_at)
-                            VALUES (?, ?, ?, ?)
-                            ON CONFLICT(card_key) DO UPDATE SET
-                                author=excluded.author, folder_name=excluded.folder_name, updated_at=excluded.updated_at
-                            """,
-                            (ck, author_raw, folder_name, now_iso),
-                        )
-                    conn.commit()
-
-                updated.append({
-                    "old_path": old_rp,
-                    "path": new_rp,
-                    "author": author_raw,
-                    "folder": folder_name,
+                db_pending.append({
+                    "src_str": str(src),
+                    "old_rp": old_rp,
+                    "new_path": new_path,
+                    "new_rp": new_rp,
+                    "size": st.st_size,
+                    "mtime_ns": st.st_mtime_ns,
+                    "new_sha": new_sha,
+                    "new_author_src": new_author_src,
                     "written_to_card": written_to_card,
                     "write_note": write_note,
                 })
             except Exception as e:
                 failed.append({"path": str(src), "error": str(e)})
+
+        if db_pending:
+            with self._lock, self._connect() as conn:
+                for item in db_pending:
+                    try:
+                        old_rp = item["old_rp"]
+                        src_str = item["src_str"]
+                        new_path = item["new_path"]
+                        new_rp = item["new_rp"]
+                        new_sha = item["new_sha"]
+                        new_author_src = item["new_author_src"]
+                        row = conn.execute(
+                            "SELECT payload_sha256 FROM cards WHERE path=? OR path=?",
+                            (old_rp, src_str),
+                        ).fetchone()
+                        sha = new_sha or (row["payload_sha256"] if row else "")
+                        if not row:
+                            info = inspect_card(new_path, cfg, include_deps=True)
+                            sha = new_sha or info.get("payload_sha256", "")
+                            conn.execute(
+                                """
+                                INSERT INTO cards(path, name, size, mtime_ns, card_type, game, display_name,
+                                                  author, author_source, folder_name, payload_sha256, mod_count, parse_error)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    new_rp, new_path.name, item["size"], item["mtime_ns"],
+                                    info["card_type"], info.get("game", ""), info.get("display_name", new_path.stem),
+                                    author_raw, new_author_src, folder_name, sha,
+                                    len(info.get("mod_ids", [])), info.get("parse_error") or "",
+                                ),
+                            )
+                            drows = [(new_rp, g, g.lower()) for g in info.get("mod_ids", []) if g.strip()]
+                            if drows:
+                                conn.executemany(
+                                    "INSERT OR IGNORE INTO card_deps(card_path, mod_guid, mod_guid_lower) VALUES (?, ?, ?)",
+                                    drows,
+                                )
+                        else:
+                            conn.execute(
+                                """
+                                UPDATE cards
+                                SET path=?, name=?, size=?, mtime_ns=?, author=?, author_source=?, folder_name=?, payload_sha256=?
+                                WHERE path=? OR path=?
+                                """,
+                                (
+                                    new_rp, new_path.name, item["size"], item["mtime_ns"],
+                                    author_raw, new_author_src, folder_name, sha, old_rp, src_str,
+                                ),
+                            )
+                            if new_rp != old_rp:
+                                conn.execute("UPDATE card_deps SET card_path=? WHERE card_path=?", (new_rp, old_rp))
+
+                        keys = [os.path.normcase(new_rp)]
+                        if sha:
+                            keys.append(sha)
+                        for ck in keys:
+                            conn.execute(
+                                """
+                                INSERT INTO manual_authors(card_key, author, folder_name, updated_at)
+                                VALUES (?, ?, ?, ?)
+                                ON CONFLICT(card_key) DO UPDATE SET
+                                    author=excluded.author, folder_name=excluded.folder_name, updated_at=excluded.updated_at
+                                """,
+                                (ck, author_raw, folder_name, now_iso),
+                            )
+                        updated.append({
+                            "old_path": old_rp,
+                            "path": new_rp,
+                            "author": author_raw,
+                            "folder": folder_name,
+                            "written_to_card": item["written_to_card"],
+                            "write_note": item["write_note"],
+                        })
+                    except Exception as e:
+                        failed.append({"path": item["src_str"], "error": str(e)})
+                conn.commit()
+            self._bump_write_seq()
 
         return {
             "updated": updated,
@@ -613,8 +746,12 @@ class IndexDB:
                 r["card_type"]: r["c"]
                 for r in conn.execute("SELECT card_type, COUNT(*) AS c FROM cards GROUP BY card_type")
             }
-            last_m = self.get_meta("last_mods_sync", "")
-            last_c = self.get_meta("last_cards_sync", "")
+            meta_map = {
+                r["key"]: r["value"]
+                for r in conn.execute(
+                    "SELECT key, value FROM meta WHERE key IN ('last_mods_sync', 'last_cards_sync')"
+                )
+            }
         return {
             "mods_total": mod_cnt,
             "mods_unique_guids": guid_cnt,
@@ -622,8 +759,8 @@ class IndexDB:
             "chara_m": by_type.get("chara_m", 0),
             "coordinate": by_type.get("coordinate", 0),
             "scene": by_type.get("scene", 0),
-            "last_mods_sync": last_m,
-            "last_cards_sync": last_c,
+            "last_mods_sync": meta_map.get("last_mods_sync", ""),
+            "last_cards_sync": meta_map.get("last_cards_sync", ""),
         }
 
     def all_installed_guids_lower(self) -> set[str]:
@@ -708,12 +845,6 @@ class IndexDB:
         offset = max(0, (page - 1) * page_size)
 
         with self._connect() as conn:
-            active_guids = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT guid_lower FROM mods WHERE guid_lower != '' AND kks_loadable = 1 AND parse_error = ''"
-                )
-            }
             authors = [
                 {"name": r["folder_name"], "count": r["cnt"]}
                 for r in conn.execute(
@@ -734,38 +865,63 @@ class IndexDB:
                 ]
                 if rows:
                     cpaths = [r["path"] for r in rows]
-                    miss_map: dict[str, int] = {}
                     ph = ",".join("?" for _ in cpaths)
-                    for cp, gl in conn.execute(
-                        f"SELECT card_path, mod_guid_lower FROM card_deps WHERE card_path IN ({ph})",
-                        cpaths,
-                    ):
-                        if gl and gl not in active_guids:
-                            miss_map[cp] = miss_map.get(cp, 0) + 1
+                    miss_map = {
+                        r[0]: r[1]
+                        for r in conn.execute(
+                            f"""
+                            SELECT d.card_path, COUNT(*) AS mc
+                            FROM card_deps d
+                            WHERE d.card_path IN ({ph})
+                              AND d.mod_guid_lower != ''
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM mods m
+                                  WHERE m.guid_lower = d.mod_guid_lower
+                                    AND m.kks_loadable = 1
+                                    AND m.parse_error = ''
+                              )
+                            GROUP BY d.card_path
+                            """,
+                            cpaths,
+                        )
+                    }
                     for r in rows:
                         r["missing_count"] = miss_map.get(r["path"], 0)
+            elif missing_only:
+                miss_map = self._get_card_missing_map(conn, card_type)
+                if not miss_map:
+                    total = 0
+                    rows = []
+                else:
+                    mpaths = list(miss_map.keys())
+                    fetched: list[dict[str, Any]] = []
+                    for i in range(0, len(mpaths), 800):
+                        chunk = mpaths[i : i + 800]
+                        ph = ",".join("?" for _ in chunk)
+                        for r in conn.execute(
+                            f"SELECT c.* FROM cards c WHERE {where_sql} AND c.path IN ({ph})",
+                            params + chunk,
+                        ):
+                            d = dict(r)
+                            d["missing_count"] = miss_map.get(d["path"], 0)
+                            fetched.append(d)
+                    if sort == "missing_desc":
+                        fetched.sort(key=lambda r: (-r["missing_count"], -r["mtime_ns"]))
+                    elif sort == "name_asc":
+                        fetched.sort(key=lambda r: (r["display_name"] or "").casefold())
+                    else:
+                        fetched.sort(key=lambda r: -r["mtime_ns"])
+                    total = len(fetched)
+                    rows = fetched[offset : offset + page_size]
             else:
+                miss_map = self._get_card_missing_map(conn, card_type)
                 all_rows = [
                     dict(r)
                     for r in conn.execute(f"SELECT c.* FROM cards c WHERE {where_sql}", params)
                 ]
-                miss_map = {}
-                for cp, gl in conn.execute(
-                    f"SELECT d.card_path, d.mod_guid_lower FROM card_deps d JOIN cards c ON c.path = d.card_path WHERE {where_sql}",
-                    params,
-                ):
-                    if gl and gl not in active_guids:
-                        miss_map[cp] = miss_map.get(cp, 0) + 1
                 for r in all_rows:
                     r["missing_count"] = miss_map.get(r["path"], 0)
-                if missing_only:
-                    all_rows = [r for r in all_rows if r["missing_count"] > 0]
-                if sort == "missing_desc":
-                    all_rows.sort(key=lambda r: (-r["missing_count"], -r["mtime_ns"]))
-                elif sort == "name_asc":
-                    all_rows.sort(key=lambda r: (r["display_name"] or "").casefold())
-                else:
-                    all_rows.sort(key=lambda r: -r["mtime_ns"])
+                all_rows.sort(key=lambda r: (-r["missing_count"], -r["mtime_ns"]))
                 total = len(all_rows)
                 rows = all_rows[offset : offset + page_size]
 
@@ -836,17 +992,27 @@ class IndexDB:
             params.append(f"{path_prefix}%")
         where_sql = " AND ".join(where)
 
+        cache_k = (tuple(types), path_prefix)
         with self._connect() as conn:
+            ver = self._cache_version(conn)
+            with self._lock:
+                if self._query_cache["key"] != ver:
+                    self._query_cache = {"key": ver, "card_miss": {}, "missing_mods": {}}
+                cached_mm = self._query_cache["missing_mods"].get(cache_k)
+                if cached_mm is not None:
+                    return copy.deepcopy(cached_mm)
             cards_total = conn.execute(
                 f"SELECT COUNT(*) FROM cards c WHERE {where_sql}", params
             ).fetchone()[0]
-            active_guids = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT guid_lower FROM mods WHERE guid_lower != '' AND kks_loadable = 1 AND parse_error = ''"
-                )
-            }
-            all_guids: set[str] = set()
+            referenced = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT d.mod_guid_lower)
+                FROM card_deps d
+                JOIN cards c ON c.path = d.card_path
+                WHERE {where_sql} AND d.mod_guid_lower != ''
+                """,
+                params,
+            ).fetchone()[0]
             miss_agg: dict[str, dict[str, Any]] = {}
             for guid, gl, cpath, cname in conn.execute(
                 f"""
@@ -854,14 +1020,16 @@ class IndexDB:
                 FROM card_deps d
                 JOIN cards c ON c.path = d.card_path
                 WHERE {where_sql}
+                  AND d.mod_guid_lower != ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM mods m
+                      WHERE m.guid_lower = d.mod_guid_lower
+                        AND m.kks_loadable = 1
+                        AND m.parse_error = ''
+                  )
                 """,
                 params,
             ):
-                if not gl:
-                    continue
-                all_guids.add(gl)
-                if gl in active_guids:
-                    continue
                 entry = miss_agg.get(gl)
                 if entry is None:
                     miss_agg[gl] = {
@@ -891,8 +1059,7 @@ class IndexDB:
                 ),
                 key=lambda r: (-r["cards_count"], r["guid"]),
             )
-            referenced = len(all_guids)
-            present = sum(1 for g in all_guids if g in active_guids)
+            present = max(0, referenced - len(missing_rows))
 
             miss_gls = [r["guid_lower"] for r in missing_rows if r["guid_lower"]]
             local_by_gl: dict[str, list[dict[str, Any]]] = {}
@@ -941,7 +1108,7 @@ class IndexDB:
                 "local_games": local_games,
             })
 
-        return {
+        result = {
             "summary": {
                 "cards_total": cards_total,
                 "referenced": referenced,
@@ -952,3 +1119,7 @@ class IndexDB:
             },
             "missing": missing,
         }
+        with self._lock:
+            if self._query_cache["key"] == ver:
+                self._query_cache["missing_mods"][cache_k] = copy.deepcopy(result)
+        return result

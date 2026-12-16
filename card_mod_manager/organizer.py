@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -10,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+from . import diagnostics
 from .index_db import IndexDB, _scan_files
 from .parsers import FILENAME_AUTHOR_RE, _sanitize_fallback_dir, _ver_tuple, inspect_card, inspect_zipmod, resolve_author_folder
 from .safety import (
@@ -351,6 +353,12 @@ def apply_organize(
         "backup_session": str(session),
     }
     (session / "organize_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    diagnostics.log_event(
+        "organizer",
+        logging.WARNING if failed else logging.INFO,
+        f"整理执行完成（kind={kind}, mode={mode}）：归位 {placed}，跳过 {skipped_count}，失败 {len(failed)}",
+        extra={"kind": kind, "mode": mode, "placed": placed, "skipped": skipped_count, "failed": len(failed)},
+    )
     return rep
 
 
@@ -742,4 +750,10 @@ def apply_dedup(
         "backup_session": str(session),
     }
     (session / "dedup_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+    diagnostics.log_event(
+        "organizer",
+        logging.WARNING if failed else logging.INFO,
+        f"去重隔离完成（scope={scope}）：隔离 {len(quarantined)}，失败 {len(failed)}",
+        extra={"scope": scope, "quarantined": len(quarantined), "failed": len(failed)},
+    )
     return rep

@@ -1,6 +1,6 @@
 # Contributing Guide / 贡献指南
 
-感谢你对 **KKS CardModManager (`kks-card-mod-plugin-manager`)** 的关注！
+感谢你对 **KKS Studio Desk (`kks-card-mod-plugin-manager`)** 的关注！
 
 ## 开发环境搭建
 
@@ -22,8 +22,12 @@ pytest -v
 python -m card_mod_manager --selftest
 
 # 3. （可选）如有本机 KKS 游戏目录，可附带跑真实卡片集成测试
-$env:KKS_GAME_DIR = "F:\Koikatsu Sunshine"
+$env:KKS_GAME_DIR = "D:\Games\Koikatsu Sunshine"
 pytest -v
+
+# 4. （可选）运行只读性能基准或构建绿色便携包
+python scripts/bench_perf.py --synthetic
+python scripts/build_portable.py --arch x64 --smoke
 ```
 
 ## 必须遵守的安全红线

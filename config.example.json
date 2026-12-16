@@ -7,6 +7,7 @@
     "scene_dir": "D:\\Games\\Koikatsu Sunshine\\UserData\\studio\\scene",
     "mods_root": "D:\\Games\\Koikatsu Sunshine\\mods",
     "mods_import_target": "D:\\Games\\Koikatsu Sunshine\\mods\\MyMods\\chara",
+    "bepinex_root": "D:\\Games\\Koikatsu Sunshine\\BepInEx",
     "backup_root": "D:\\Games\\KKS_backup"
   },
   "authors": {
@@ -58,9 +59,75 @@
   "safety": {
     "never_overwrite": true
   },
+  "plugins": {
+    "github_token": "",
+    "http_proxy": "",
+    "request_timeout": 20,
+    "download_timeout": 180,
+    "include_prerelease": false,
+    "preferred_asset_keywords": [
+      "KKS",
+      "KoikatsuSunshine",
+      "Sunshine"
+    ],
+    "exclude_asset_keywords": [
+      "KK_",
+      "EC_",
+      "HS2",
+      "AI_",
+      "PH_",
+      "HoneySelect",
+      "EmotionCreators",
+      "BepInEx5_x86"
+    ],
+    "bepinex_backup_excludes": [
+      "*.log",
+      "*.log.*",
+      "*.tmp",
+      "*.temp",
+      "*.bak",
+      "*.old",
+      "*.dmp",
+      "*.crash",
+      "crash*",
+      "ErrorLog*",
+      "cache/",
+      "Cache/",
+      "Thumbs.db",
+      "desktop.ini"
+    ],
+    "game_processes": [
+      "KoikatsuSunshine.exe",
+      "CharaStudio.exe",
+      "KoikatsuSunshine_VR.exe"
+    ]
+  },
+  "backups": {
+    "auto_cleanup_enabled": true,
+    "auto_cleanup_on_startup": true,
+    "retention_days": 30
+  },
+  "danger": {
+    "permanent_delete_backups": false,
+    "allow_plugin_downgrade": false,
+    "skip_game_process_check": false,
+    "skip_pre_update_backup": false,
+    "allow_clean_external_backups": false
+  },
   "ui": {
     "theme": "light",
+    "language": "auto",
     "include_scenes_in_missing": false,
     "include_scenes_in_gallery": true
+  },
+  "debug": {
+    "enabled": false,
+    "log_level": "INFO",
+    "log_http_requests": true,
+    "log_frontend_events": true,
+    "capture_console": false,
+    "max_file_mb": 5,
+    "backup_count": 5,
+    "sanitize_exports": true
   }
 }

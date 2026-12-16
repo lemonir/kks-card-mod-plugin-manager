@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import struct
 import sys
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
@@ -13,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import msgpack
-from kkloader import KoikatuCharaData
 
 from .author_matcher import match_existing_author
 from .config import VENDOR_KKTOOLS
@@ -494,6 +495,8 @@ def inspect_card(
     if marker in kk_card.KNOWN_MARKERS:
         game = kk_card.KNOWN_MARKERS[marker][0]
         try:
+            from kkloader import KoikatuCharaData
+
             kc = KoikatuCharaData.load(raw)
             param = (kc["Parameter"].data or {}) if "Parameter" in (kc.blockdata or []) else {}
             sex = param.get("sex", 1)
@@ -660,6 +663,8 @@ def write_card_author_data(path: Path, author: str, cfg: dict[str, Any]) -> dict
     try:
         tmp.write_bytes(new_bytes)
         if ctype in ("chara_f", "chara_m"):
+            from kkloader import KoikatuCharaData
+
             KoikatuCharaData.load(new_bytes)
         check = inspect_card(tmp, cfg, include_deps=True)
         if check.get("parse_error"):
@@ -686,6 +691,92 @@ def read_thumbnail_bytes(path: Path) -> bytes | None:
             return kk_card._read_first_png_stream(f)
     except OSError:
         return None
+
+
+_THUMB_PRUNE_COUNTER = 0
+
+
+def read_thumbnail_resized(path: Path, width: int, cache_dir: Path) -> tuple[bytes, str] | None:
+    """按需生成并落盘轻量 WebP/JPEG 缩略图，大幅降低画廊带宽与低配机显存开销。"""
+    global _THUMB_PRUNE_COUNTER
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    w = max(96, min(1200, int(width)))
+    key_raw = f"{os.path.normcase(str(path))}|{st.st_mtime_ns}|{st.st_size}|{w}".encode("utf-8", errors="ignore")
+    digest = hashlib.sha1(key_raw).hexdigest()
+    webp_path = cache_dir / f"{digest}.webp"
+    jpg_path = cache_dir / f"{digest}.jpg"
+    if webp_path.is_file():
+        try:
+            return webp_path.read_bytes(), "image/webp"
+        except OSError:
+            pass
+    if jpg_path.is_file():
+        try:
+            return jpg_path.read_bytes(), "image/jpeg"
+        except OSError:
+            pass
+
+    raw = read_thumbnail_bytes(path)
+    if not raw:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as img:
+            if img.width > w:
+                nh = max(1, int(round(img.height * (w / float(img.width)))))
+                img = img.resize((w, nh), Image.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            fmt = "WEBP"
+            media = "image/webp"
+            target = webp_path
+            try:
+                if img.mode not in ("RGB", "RGBA"):
+                    img = img.convert("RGB")
+                img.save(out_buf, format="WEBP", quality=80, method=4)
+            except Exception:
+                out_buf = io.BytesIO()
+                fmt = "JPEG"
+                media = "image/jpeg"
+                target = jpg_path
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                img.save(out_buf, format=fmt, quality=82, optimize=True)
+            data = out_buf.getvalue()
+    except Exception:
+        return raw, "image/png"
+
+    tmp = target.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp.write_bytes(data)
+        os.replace(tmp, target)
+        _THUMB_PRUNE_COUNTER += 1
+        if _THUMB_PRUNE_COUNTER % 200 == 0:
+            entries: list[tuple[float, Path]] = []
+            with os.scandir(cache_dir) as it:
+                for e in it:
+                    if e.is_file() and (e.name.endswith(".webp") or e.name.endswith(".jpg")):
+                        try:
+                            entries.append((e.stat().st_mtime, Path(e.path)))
+                        except OSError:
+                            pass
+            if len(entries) > 4000:
+                entries.sort(key=lambda x: x[0])
+                for _, old_p in entries[: len(entries) - 3200]:
+                    try:
+                        old_p.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return data, media
 
 
 def read_zipmod_manifest(path: Path, verify_zip: bool = False) -> dict[str, Any]:

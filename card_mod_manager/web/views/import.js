@@ -1,5 +1,6 @@
-import { api, closeModal, escHtml, humanSize, openModal, runJob, state, toast } from "/web/app.js";
+import { api, closeModal, escHtml, getViewSession, humanSize, isViewActive, openModal, runJob, state, toast } from "/web/app.js";
 import { attachEditorialCombobox, closeEditorialCombobox, getBackupRoot, renderChapterHeader } from "/web/editorial.js";
+import { t } from "/web/i18n/index.js";
 import { icon } from "/web/icons.js";
 
 let currentSession = null;
@@ -13,21 +14,33 @@ let collapsedOrigins = new Set();
 let importPage = 1;
 const IMPORT_PAGE_SIZE = 50;
 
-const KIND_BADGE = {
-  chara_f: ["女角色卡", "b-kind"],
-  chara_m: ["男角色卡", "b-kind"],
-  coordinate: ["服装卡", "b-kind"],
-  scene: ["场景卡", "b-kind"],
-  zipmod: ["zipmod", "b-kind"],
-};
+function getKindBadge(kind) {
+  const cls = kind === "plugin" ? "b-cyan" : "b-kind";
+  const key = `kind.${kind}`;
+  const label = t(key);
+  return [label === key ? kind : label, cls];
+}
 
-const STATUS_BADGE = {
-  import: ["可入库", "b-green"],
-  duplicate: ["已存在", "b-muted"],
-  dup_in_batch: ["本批重复", "b-muted"],
-  version_conflict: ["版本冲突", "b-amber"],
-  error: ["损坏/异常", "b-red"],
-};
+function getRepoSrcLabel(src) {
+  if (src === "preset") return t("import.src_preset");
+  if (src === "user") return t("import.src_user");
+  if (src === "embedded") return t("import.src_embedded");
+  if (src === "catalog") return t("import.src_catalog");
+  return "";
+}
+
+function getStatusBadge(st) {
+  const clsMap = {
+    import: "b-green",
+    duplicate: "b-muted",
+    dup_in_batch: "b-muted",
+    version_conflict: "b-amber",
+    error: "b-red",
+  };
+  const key = `import.st_${st}`;
+  const label = t(key);
+  return [label === key ? st : label, clsMap[st] || "b-muted"];
+}
 
 function originIcon(kind) {
   if (kind === "archive") return icon("archive", "ico-sm");
@@ -55,9 +68,13 @@ export async function handleImportDrop(paths) {
     });
     currentSession = await runJob(job_id);
     resetImportFilters();
-    renderImportView(document.getElementById("view-container"));
+    if (isViewActive("import")) {
+      renderImportView(document.getElementById("view-container"));
+    } else {
+      toast(t("import.preview_ready_bg", { count: currentSession?.summary?.total_items || 0 }), "ok");
+    }
   } catch (e) {
-    toast(`预览失败：${e.message}`, "err");
+    toast(t("import.preview_fail", { msg: e.message }), "err");
   }
 }
 
@@ -67,12 +84,16 @@ async function handleBrowserFileUpload(fileList) {
   try {
     const res = await fetch("/api/import/upload", { method: "POST", body: fd });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.message || "上传失败");
+    if (!res.ok) throw new Error(data.message || t("import.upload_fail"));
     currentSession = await runJob(data.job_id);
     resetImportFilters();
-    renderImportView(document.getElementById("view-container"));
+    if (isViewActive("import")) {
+      renderImportView(document.getElementById("view-container"));
+    } else {
+      toast(t("import.preview_ready_bg", { count: currentSession?.summary?.total_items || 0 }), "ok");
+    }
   } catch (e) {
-    toast(`预览失败：${e.message}`, "err");
+    toast(t("import.preview_fail", { msg: e.message }), "err");
   }
 }
 
@@ -106,7 +127,7 @@ function syncOriginCheckboxes(container) {
     const chipCnt = container.querySelector(`.origin-chip-cnt[data-origin="${CSS.escape(key)}"]`);
     if (chipCnt) chipCnt.textContent = `(${st.selected}/${st.total})`;
     const grpCnt = container.querySelector(`.imp-group-cnt[data-origin="${CSS.escape(key)}"]`);
-    if (grpCnt) grpCnt.textContent = `已选 ${st.selected} / 共 ${st.total}`;
+    if (grpCnt) grpCnt.textContent = t("import.group_count", { selected: st.selected, total: st.total });
   });
 }
 
@@ -116,11 +137,11 @@ function updateStickyBar(container) {
   const countEl = container.querySelector("#imp-sel-count");
   const onlySelLbl = container.querySelector("#imp-only-sel-count");
   const btn = container.querySelector("#btn-confirm-import");
-  if (countEl) countEl.textContent = `已勾选 ${selectedCount} 项`;
-  if (onlySelLbl) onlySelLbl.textContent = `仅显示已勾选 (${selectedCount})`;
+  if (countEl) countEl.textContent = t("import.selected_count", { count: selectedCount });
+  if (onlySelLbl) onlySelLbl.textContent = t("import.only_selected", { count: selectedCount });
   if (btn) {
     btn.disabled = selectedCount === 0;
-    btn.innerHTML = `${icon("check", "ico-sm")} 确认导入 ${selectedCount} 项`;
+    btn.innerHTML = `${icon("check", "ico-sm")} ${escHtml(t("import.confirm_import", { count: selectedCount }))}`;
   }
 }
 
@@ -129,83 +150,290 @@ function openImportZoomModal(it) {
   openModal(`
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
       <h3 style="margin:0;font-size:16px;word-break:break-all">${escHtml(it.display_name || it.name)}</h3>
-      <button class="btn-ghost" id="imp-zoom-close" type="button">${icon("close", "ico-sm")} 关闭</button>
+      <button class="btn-ghost" id="imp-zoom-close" type="button">${icon("close", "ico-sm")} ${escHtml(t("common.close"))}</button>
     </div>
     <img class="card-zoom-img" src="${src}" alt="${escHtml(it.name)}" />
     <div class="item-sub" style="margin-bottom:4px">
-      来源：<b>${escHtml(it.origin_label || it.origin)}</b> · 识别作者：<b>${escHtml(it.author || "未标明")}</b> → 目标目录：<code>${escHtml(it.folder)}</code>
+      ${escHtml(t("import.zoom_meta", { origin: it.origin_label || it.origin, author: it.author || t("plugins.ver_unknown"), folder: it.folder }))}
     </div>
     <div class="item-sub" style="word-break:break-all">
-      文件：<code>${escHtml(it.rel_path || it.name)}</code> · <span class="mono-num">${humanSize(it.size)}</span>${it.missing_count > 0 ? ` · 缺 ${it.missing_count} Mod` : ""}
+      ${escHtml(t("import.zoom_file", { file: it.rel_path || it.name, size: humanSize(it.size) }))}${it.missing_count > 0 ? ` · ${escHtml(t("import.missing_mods_badge", { count: it.missing_count }))}` : ""}
     </div>
   `);
   document.getElementById("imp-zoom-close").onclick = closeModal;
 }
 
+function openGithubImportModal() {
+  let inspected = null;
+  let pickedUrl = "";
+  let pickedName = "";
+
+  openModal(`
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">
+      <h3 style="margin:0;display:inline-flex;align-items:center;gap:8px">${icon("github", "ico-sm")} ${escHtml(t("import.gh_title"))}</h3>
+      <button class="btn-ghost btn-sm" id="gh-imp-close" type="button">${icon("close", "ico-sm")} ${escHtml(t("common.close"))}</button>
+    </div>
+    <p class="item-sub" style="margin-bottom:10px">${escHtml(t("import.gh_desc"))}</p>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="gh-imp-url" class="mono-num" style="flex:1" placeholder="https://github.com/IllusionMods/KK_Plugins" />
+      <button class="btn-secondary" id="gh-imp-fetch" type="button">${icon("search", "ico-sm")} ${escHtml(t("import.gh_fetch"))}</button>
+    </div>
+    <div id="gh-imp-status" class="item-sub" style="margin-top:8px"></div>
+    <div id="gh-imp-body" style="margin-top:10px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--pe-rule)">
+      <button class="btn-ghost" id="gh-imp-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+      <button class="btn-primary" id="gh-imp-download" type="button" disabled>${icon("cloud-download", "ico-sm")} ${escHtml(t("import.gh_download"))}</button>
+    </div>
+  `);
+
+  const urlInp = document.getElementById("gh-imp-url");
+  const fetchBtn = document.getElementById("gh-imp-fetch");
+  const statusEl = document.getElementById("gh-imp-status");
+  const bodyEl = document.getElementById("gh-imp-body");
+  const dlBtn = document.getElementById("gh-imp-download");
+
+  document.getElementById("gh-imp-close").onclick = closeModal;
+  document.getElementById("gh-imp-cancel").onclick = closeModal;
+
+  function isSupportedGithubAsset(a) {
+    if (!a || !a.name) return false;
+    if (a.supported === false) return false;
+    return /\.(zip|7z|rar|dll)$/i.test(String(a.name));
+  }
+
+  function renderAssets() {
+    if (!inspected) return;
+    const assets = inspected.assets || [];
+    const supportedAssets = assets.filter(isSupportedGithubAsset);
+    const rl = inspected.rate_limit;
+    const rlText = rl && rl.remaining != null ? t("import.gh_api_left", { rem: rl.remaining, lim: rl.limit }) : "";
+    bodyEl.innerHTML = `
+      <div class="editorial-panel" style="padding:10px 12px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <b>${escHtml(inspected.release_name || inspected.latest_tag || inspected.repo_slug)}</b>
+            <span class="badge b-cyan mono-num">${escHtml(inspected.latest_tag || inspected.latest_version || "latest")}</span>
+            ${inspected.prerelease ? `<span class="badge b-amber">Pre-release</span>` : ""}
+          </div>
+          <button type="button" class="repo-link-btn" id="gh-imp-open-repo">${icon("external", "ico-sm")} ${escHtml(inspected.repo_slug)}</button>
+        </div>
+        <div class="item-sub" style="margin-top:4px">
+          ${escHtml(t("import.gh_published", { date: (inspected.published_at || "").slice(0, 10) || t("common.unknown") }))}${escHtml(rlText)}
+        </div>
+      </div>
+      ${assets.length ? `
+        <div class="item-sub" style="font-weight:600;color:var(--pe-ink-soft)">${escHtml(t("import.gh_pick_assets", { total: assets.length, supported: supportedAssets.length }))}</div>
+        <div class="modal-asset-list">
+          ${assets.map((a, i) => {
+            const ok = isSupportedGithubAsset(a);
+            return `
+            <label class="modal-asset-row ${pickedUrl === a.url ? "is-picked" : ""} ${ok ? "" : "is-disabled"}" data-asset-idx="${i}">
+              <input type="radio" name="gh-asset" value="${i}" ${pickedUrl === a.url ? "checked" : ""} ${ok ? "" : "disabled"} />
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="mono-num" style="word-break:break-all;font-weight:600">${escHtml(a.name)}</span>
+                  ${ok && a.recommended ? `<span class="badge b-green">${escHtml(t("import.gh_rec_kks"))}</span>` : ""}
+                  ${!ok ? `<span class="badge b-red">${escHtml(t("import.gh_unsupported_badge"))}</span>` : ""}
+                </div>
+              </div>
+              <span class="item-sub mono-num" style="white-space:nowrap">${humanSize(a.size)}</span>
+            </label>
+          `;
+          }).join("")}
+        </div>
+        ${supportedAssets.length === 0 ? `<div class="editorial-callout is-amber" style="margin-top:8px">${icon("warning", "ico-sm")} ${escHtml(t("import.gh_unsupported_note"))}</div>` : ""}
+      ` : `<div class="editorial-callout">${escHtml(t("import.gh_no_assets"))}</div>`}
+    `;
+
+    const openBtn = document.getElementById("gh-imp-open-repo");
+    if (openBtn) {
+      openBtn.onclick = () => api("/api/shell/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "open_url", target: inspected.release_url || inspected.repo_url }),
+      }).catch((err) => toast(err.message, "err"));
+    }
+
+    bodyEl.querySelectorAll("input[name='gh-asset']").forEach((rad) => {
+      rad.onchange = () => {
+        const a = assets[Number(rad.value)];
+        if (a) {
+          pickedUrl = a.url;
+          pickedName = a.name;
+          dlBtn.disabled = false;
+          renderAssets();
+        }
+      };
+    });
+  }
+
+  async function doFetch() {
+    const raw = urlInp.value.trim();
+    if (!raw) {
+      statusEl.textContent = t("import.gh_enter_url");
+      statusEl.style.color = "var(--st-amber)";
+      return;
+    }
+    fetchBtn.disabled = true;
+    dlBtn.disabled = true;
+    statusEl.style.color = "var(--pe-ink-muted)";
+    statusEl.textContent = t("import.gh_fetching");
+    bodyEl.innerHTML = "";
+    try {
+      const data = await api("/api/import/github-inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: raw }),
+      });
+      inspected = data;
+      const assets = data.assets || [];
+      const supportedAssets = assets.filter(isSupportedGithubAsset);
+      const rec = supportedAssets.find((a) => a.recommended) || supportedAssets[0] || null;
+      pickedUrl = rec ? rec.url : "";
+      pickedName = rec ? rec.name : "";
+      dlBtn.disabled = !pickedUrl;
+      statusEl.textContent = supportedAssets.length
+        ? t("import.gh_fetched_ok", { slug: data.repo_slug })
+        : (assets.length ? t("import.gh_fetched_unsupported", { slug: data.repo_slug }) : t("import.gh_fetched_empty"));
+      renderAssets();
+    } catch (e) {
+      inspected = null;
+      pickedUrl = "";
+      pickedName = "";
+      statusEl.style.color = "var(--st-red)";
+      statusEl.textContent = t("import.gh_fetch_fail", { msg: e.message });
+    } finally {
+      fetchBtn.disabled = false;
+    }
+  }
+
+  fetchBtn.onclick = doFetch;
+  urlInp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); doFetch(); } };
+  dlBtn.onclick = async () => {
+    if (!inspected || !pickedUrl) return;
+    dlBtn.disabled = true;
+    fetchBtn.disabled = true;
+    try {
+      const { job_id } = await api("/api/import/github-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo_url: inspected.repo_url,
+          asset_url: pickedUrl,
+          asset_name: pickedName,
+        }),
+      });
+      closeModal();
+      currentSession = await runJob(job_id);
+      resetImportFilters();
+      if (isViewActive("import")) {
+        renderImportView(document.getElementById("view-container"));
+      } else {
+        toast(t("import.gh_bg_ready", { count: currentSession?.summary?.total_items || 0 }), "ok");
+      }
+    } catch (e) {
+      toast(t("import.gh_dl_fail", { msg: e.message }), "err");
+      if (dlBtn.isConnected) dlBtn.disabled = false;
+      if (fetchBtn.isConnected) fetchBtn.disabled = false;
+    }
+  };
+}
+
 function renderImportRow(it) {
-  const [kLabel, kCls] = KIND_BADGE[it.kind] || [it.kind, "b-kind"];
-  const [sLabel, sCls] = STATUS_BADGE[it.status] || [it.status, "b-muted"];
+  const [kLabel, kCls] = getKindBadge(it.kind);
+  const [sLabel, sCls] = getStatusBadge(it.status);
   const isCard = ["chara_f", "chara_m", "coordinate", "scene"].includes(it.kind);
+  const isPlugin = it.kind === "plugin";
   const thumbHtml = isCard
-    ? `<img class="import-thumb is-zoomable" loading="lazy" data-zoom-id="${it.id}" src="/api/import/thumb/${currentSession.session_id}/${it.id}" title="点击放大预览" alt="${escHtml(it.display_name || it.name)}" />`
-    : `<div class="import-thumb-placeholder" aria-hidden="true">${icon("package", "ico-lg")}</div>`;
+    ? `<img class="import-thumb is-zoomable" loading="lazy" data-zoom-id="${it.id}" src="/api/import/thumb/${currentSession.session_id}/${it.id}" title="${escHtml(t("import.click_zoom"))}" alt="${escHtml(it.display_name || it.name)}" />`
+    : `<div class="import-thumb-placeholder" aria-hidden="true">${icon(isPlugin ? "puzzle" : "package", "ico-lg")}</div>`;
   const missBadge = it.missing_count > 0
-    ? `<button type="button" class="badge b-amber" style="cursor:pointer" data-miss="${it.id}">缺 ${it.missing_count} Mod</button>`
+    ? `<button type="button" class="badge b-amber" style="cursor:pointer" data-miss="${it.id}">${escHtml(t("import.missing_mods_badge", { count: it.missing_count }))}</button>`
     : "";
-  const conflictNote = it.conflict
-    ? `<div class="item-sub" style="color:var(--st-amber)">旧版 ${escHtml(it.conflict.existing_version || "?")} (${escHtml(it.conflict.existing_path)}) → 新版 ${escHtml(it.conflict.new_version || "?")}（勾选将先备份隔离旧版）</div>`
-    : "";
+  const conflictNote = it.is_downgrade
+    ? `<div class="item-sub" style="color:var(--st-amber)">${icon("warning", "ico-sm")} ${escHtml(t("import.downgrade_warn", { oldVer: it.existing_version || "?", newVer: it.version || "?" }))}</div>`
+    : it.conflict
+      ? `<div class="item-sub" style="color:var(--st-amber)">${escHtml(t("import.conflict_note", { oldVer: it.conflict.existing_version || "?", oldPath: it.conflict.existing_path, newVer: it.conflict.new_version || "?" }))}</div>`
+      : (isPlugin && it.will_replace
+        ? `<div class="item-sub" style="color:var(--st-slate)">${escHtml(t("import.replace_plugin_note", { oldVer: it.existing_version || t("common.unknown"), newVer: it.version || t("common.unknown") }))}</div>`
+        : "");
 
   const oGroup = it.origin_group || "local_files";
-  const oLabel = it.origin_label || it.origin || "本地散落文件";
+  const oLabel = it.origin_label || it.origin || t("import.local_files");
   const oIcon = originIcon(it.origin_kind);
   const relDir = it.rel_path && it.rel_path !== it.name ? it.rel_path : "";
   const showRawName = it.display_name && it.display_name !== it.name && !relDir.endsWith(it.name);
 
   const metaParts = [];
   if (it.game) metaParts.push(it.game);
-  if (isCard && it.missing_count === 0 && it.mod_count) metaParts.push(`依赖完整(${it.mod_count})`);
+  if (isPlugin && it.version) metaParts.push(`v${it.version}`);
+  if (isPlugin && it.bundle_files?.length) metaParts.push(t("import.bundle_files", { count: it.bundle_files.length }));
+  if (isCard && it.missing_count === 0 && it.mod_count) metaParts.push(t("import.deps_ok", { count: it.mod_count }));
   metaParts.push(humanSize(it.size));
 
   const authorBadges = [
     it.author_source === "inferred_archive"
-      ? `<span class="badge b-cyan" title="${escHtml(it.inferred_from || "同包推断")}">${icon("sparkles", "ico-sm")} 同包推断</span>`
+      ? `<span class="badge b-cyan" title="${escHtml(it.inferred_from || t("import.inferred_badge"))}">${icon("sparkles", "ico-sm")} ${escHtml(t("import.inferred_badge"))}</span>`
       : "",
     it.author_matched_existing
-      ? `<span class="badge b-indigo" title="跨语言/别名自动对齐至库内已有目录">${icon("globe", "ico-sm")} 等价对齐</span>`
+      ? `<span class="badge b-indigo" title="${escHtml(t("import.matched_existing_tip"))}">${icon("globe", "ico-sm")} ${escHtml(t("import.matched_existing_badge"))}</span>`
       : "",
   ].filter(Boolean).join(" ");
 
+  const repoSrcLabel = getRepoSrcLabel(it.repo_source);
+  const rightColumnHtml = isPlugin ? `
+    <div class="import-plugin-fields">
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:3px">
+          <span style="font-size:11px;color:var(--pe-ink-muted)">${escHtml(t("import.target_bep_path"))}</span>
+        </div>
+        <input class="author-input mono-num" data-plugin-rel-id="${it.id}" value="${escHtml(it.plugin_rel_path || it.folder || "")}" ${it.status === "error" ? "disabled" : ""} />
+      </div>
+      <div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
+          <span style="font-size:11px;color:var(--pe-ink-muted)">${escHtml(t("import.target_gh_repo"))}</span>
+          ${repoSrcLabel ? `<span class="badge b-muted">${escHtml(repoSrcLabel)}</span>` : ""}
+        </div>
+        <div class="import-plugin-repo-row">
+          <input class="author-input mono-num" data-plugin-repo-id="${it.id}" placeholder="${escHtml(t("import.repo_placeholder"))}" value="${escHtml(it.repo_url || "")}" ${it.status === "error" ? "disabled" : ""} />
+          ${it.repo_url ? `<button type="button" class="repo-edit-btn" data-open-repo="${escHtml(it.repo_url)}" title="${escHtml(t("import.open_repo_tip"))}">${icon("external", "ico-sm")}</button>` : ""}
+        </div>
+      </div>
+    </div>
+  ` : `
+    <div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
+        <span style="font-size:11px;color:var(--pe-ink-muted)">${escHtml(t("import.target_author_dir"))}</span>
+        ${authorBadges}
+      </div>
+      <input class="author-input" data-folder-id="${it.id}" value="${escHtml(it.folder || "")}" ${it.status === "error" ? "disabled" : ""} />
+    </div>
+  `;
+
   return `
-    <div class="import-row ${it.status === "version_conflict" ? "is-conflict" : ""} ${it.status === "error" ? "is-error" : ""}">
-      <input type="checkbox" class="imp-chk" data-id="${it.id}" ${it.selected ? "checked" : ""} ${it.status === "error" ? "disabled" : ""} aria-label="选择 ${escHtml(it.display_name || it.name)}" />
+    <div class="import-row ${isPlugin ? "is-plugin" : ""} ${it.status === "version_conflict" ? "is-conflict" : ""} ${it.status === "error" ? "is-error" : ""}">
+      <input type="checkbox" class="imp-chk" data-id="${it.id}" ${it.selected ? "checked" : ""} ${it.status === "error" ? "disabled" : ""} aria-label="${escHtml(it.display_name || it.name)}" />
       ${thumbHtml}
       <div style="min-width:0">
         <div class="import-row-head">
           <div class="import-row-title-grp">
             <span class="import-row-name">${escHtml(it.display_name || it.name)}</span>
-            <span class="badge ${kCls}">${kLabel}</span>
-            <span class="badge ${sCls}">${sLabel}</span>
+            <span class="badge ${kCls}">${escHtml(kLabel)}</span>
+            <span class="badge ${sCls}">${escHtml(sLabel)}</span>
             ${missBadge}
           </div>
           <span class="import-row-meta">${escHtml(metaParts.join(" · "))}</span>
         </div>
         <div class="import-origin-line">
-          <button type="button" class="import-origin-tag" data-fo="${escHtml(oGroup)}" title="点击按此来源筛选">${oIcon} ${escHtml(oLabel)}</button>
+          <button type="button" class="import-origin-tag" data-fo="${escHtml(oGroup)}" title="${escHtml(t("import.filter_by_origin_tip"))}">${oIcon} ${escHtml(oLabel)}</button>
           ${relDir ? `<span class="import-rel-path">${escHtml(relDir)}</span>` : ""}
           ${showRawName ? `<span class="import-rel-path">(${escHtml(it.name)})</span>` : ""}
           ${it.guid ? `<span class="import-rel-path">GUID: ${escHtml(it.guid)}</span>` : ""}
         </div>
-        <div class="item-sub">${escHtml(it.reason)}${it.author && it.author !== it.folder ? ` · 卡内作者：${escHtml(it.author)}` : ""}</div>
+        <div class="item-sub">${escHtml(it.reason)}${!isPlugin && it.author && it.author !== it.folder ? escHtml(t("import.card_author", { author: it.author })) : ""}</div>
         ${conflictNote}
       </div>
-      <div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
-          <span style="font-size:11px;color:var(--pe-ink-muted)">目标作者目录</span>
-          ${authorBadges}
-        </div>
-        <input class="author-input" data-folder-id="${it.id}" value="${escHtml(it.folder || "")}" ${it.status === "error" ? "disabled" : ""} />
-      </div>
+      ${rightColumnHtml}
     </div>
   `;
 }
@@ -220,7 +448,7 @@ function deriveOrigins(items) {
     if (!map.has(key)) {
       map.set(key, {
         key,
-        label: it.origin_label || it.origin || "本地散落文件",
+        label: it.origin_label || it.origin || t("import.local_files"),
         kind: it.origin_kind || "file",
         total: 0,
       });
@@ -233,9 +461,9 @@ function deriveOrigins(items) {
 export function renderImportView(container) {
   const headerHtml = renderChapterHeader({
     num: "01",
-    eyebrow: "SMART INGESTION",
-    title: "一键智能导入",
-    subtitle: "拖入压缩包、文件夹或散落角色卡 / 服装卡 / zipmod，自动识别归属并查重入库。",
+    eyebrow: t("view.import.eyebrow"),
+    title: t("view.import.title"),
+    subtitle: t("view.import.sub"),
   });
 
   if (!currentSession) {
@@ -246,16 +474,17 @@ export function renderImportView(container) {
         <div class="dz-ring" data-parallax="0.20" aria-hidden="true"></div>
         <div class="dz-rule" data-parallax="0.26" aria-hidden="true"></div>
         <div class="dz-content">
-          <div class="dz-kicker">${icon("import", "ico-sm")} DROP ARCHIVES · FOLDERS · CARDS</div>
-          <div class="drop-title">将压缩包、文件夹或卡片 / zipmod 拖入此处</div>
+          <div class="dz-kicker">${icon("import", "ico-sm")} ${escHtml(t("import.kicker"))}</div>
+          <div class="drop-title">${escHtml(t("import.drop_title"))}</div>
           <div class="drop-desc">
-            支持 <code>.zip</code> / <code>.7z</code> / <code>.rar</code>（含嵌套包、Shift-JIS 日语编码）、女/男角色卡、服装卡、Studio 场景卡与 <code>.zipmod</code> / <code>.xltd</code>。<br/>
-            入库前自动查重与跨语言作者对齐，绝不覆盖已有文件。
+            ${escHtml(t("import.drop_desc_1"))}<br/>
+            ${escHtml(t("import.drop_desc_2"))}
           </div>
           <div class="drop-actions">
-            <button class="btn-primary" id="btn-pick-files" type="button">${icon("archive", "ico-sm")} 选择文件 / 压缩包</button>
-            <button class="btn-secondary" id="btn-pick-folder" type="button">${icon("folder", "ico-sm")} 选择文件夹</button>
-            <button class="btn-ghost" id="btn-paste-path" type="button">${icon("file", "ico-sm")} 输入本地路径</button>
+            <button class="btn-primary" id="btn-pick-files" type="button">${icon("archive", "ico-sm")} ${escHtml(t("import.pick_files"))}</button>
+            <button class="btn-secondary" id="btn-pick-folder" type="button">${icon("folder", "ico-sm")} ${escHtml(t("import.pick_folder"))}</button>
+            <button class="btn-secondary" id="btn-import-github" type="button">${icon("github", "ico-sm")} ${escHtml(t("import.from_github"))}</button>
+            <button class="btn-ghost" id="btn-paste-path" type="button">${icon("file", "ico-sm")} ${escHtml(t("import.paste_path"))}</button>
           </div>
         </div>
       </div>
@@ -266,7 +495,6 @@ export function renderImportView(container) {
     dz.ondrop = (e) => {
       e.preventDefault();
       dz.classList.remove("dragover");
-      // pywebview 桌面窗壳下由原生 DOMEventHandler 零拷贝接管，避免触发大文件 HTTP 上传
       if (window.__isPyWebView || window.pywebview) return;
       const files = Array.from(e.dataTransfer?.files || []);
       const nativePaths = files.map((f) => f.path || f.pywebviewFullPath).filter(Boolean);
@@ -283,26 +511,27 @@ export function renderImportView(container) {
           body: JSON.stringify({ kind }),
         });
         if (res.busy) {
-          toast("系统文件选择框已打开，请先完成或关闭当前选择框", "info");
+          toast(t("common.file_dialog_busy"), "info");
           return;
         }
         if (res.paths?.length) handleImportDrop(res.paths);
       } catch (e) {
-        toast(`打开选择框失败：${e.message}`, "err");
+        toast(t("common.open_dialog_fail", { msg: e.message }), "err");
       } finally {
         btnEl.disabled = false;
       }
     }
     document.getElementById("btn-pick-files").onclick = (e) => pickDialogWithBtn(e.currentTarget, "archives");
     document.getElementById("btn-pick-folder").onclick = (e) => pickDialogWithBtn(e.currentTarget, "folder");
+    document.getElementById("btn-import-github").onclick = () => openGithubImportModal();
     document.getElementById("btn-paste-path").onclick = () => {
       openModal(`
-        <h3>输入本地文件或文件夹路径</h3>
-        <p class="item-sub" style="margin-bottom:10px">每行一个路径，支持压缩包或文件夹</p>
+        <h3>${escHtml(t("import.paste_modal_title"))}</h3>
+        <p class="item-sub" style="margin-bottom:10px">${escHtml(t("import.paste_modal_hint"))}</p>
         <textarea id="paste-paths-input" rows="4" style="width:100%" placeholder="D:\\Downloads\\..."></textarea>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
-          <button class="btn-ghost" id="m-cancel" type="button">取消</button>
-          <button class="btn-primary" id="m-ok" type="button">开始预览</button>
+          <button class="btn-ghost" id="m-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+          <button class="btn-primary" id="m-ok" type="button">${escHtml(t("import.paste_modal_ok"))}</button>
         </div>
       `);
       document.getElementById("m-cancel").onclick = closeModal;
@@ -329,27 +558,27 @@ export function renderImportView(container) {
   const originPanelHtml = origins.length ? `
     <div class="editorial-panel import-origin-panel">
       <div class="dd-action-bar">
-        <span class="dd-group-label">来源分类与勾选（共 ${origins.length} 个来源）：</span>
-        <button class="btn-ghost btn-sm" id="imp-vis-all" type="button">当前筛选全选</button>
-        <button class="btn-ghost btn-sm" id="imp-vis-none" type="button">当前筛选取消</button>
+        <span class="dd-group-label">${escHtml(t("import.origin_bar", { count: origins.length }))}</span>
+        <button class="btn-ghost btn-sm" id="imp-vis-all" type="button">${escHtml(t("import.vis_all"))}</button>
+        <button class="btn-ghost btn-sm" id="imp-vis-none" type="button">${escHtml(t("import.vis_none"))}</button>
         <label style="margin-left:auto;display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" id="imp-group-by-origin" ${groupByOrigin ? "checked" : ""} />
-          <span>按来源分组展示</span>
+          <span>${escHtml(t("import.group_by_origin"))}</span>
         </label>
         <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" id="imp-only-selected" ${onlySelected ? "checked" : ""} />
-          <span id="imp-only-sel-count">仅显示已勾选 (${selectedCount})</span>
+          <span id="imp-only-sel-count">${escHtml(t("import.only_selected", { count: selectedCount }))}</span>
         </label>
       </div>
       <div class="import-origin-chips">
-        <button class="pill ${filterOrigin === "all" ? "active" : ""}" data-fo="all" type="button">全部来源 (${items.length})</button>
+        <button class="pill ${filterOrigin === "all" ? "active" : ""}" data-fo="all" type="button">${escHtml(t("import.all_origins", { count: items.length }))}</button>
         ${origins.map((orig) => {
           const st = getOriginStats(items, orig.key);
           const isAct = filterOrigin === orig.key;
           return `
             <div class="origin-chip ${isAct ? "active" : ""}">
-              <input type="checkbox" class="imp-origin-chk" data-origin="${escHtml(orig.key)}" title="勾选/取消此来源全部内容" />
-              <button type="button" class="origin-chip-btn" data-fo="${escHtml(orig.key)}" title="点击仅显示此来源">
+              <input type="checkbox" class="imp-origin-chk" data-origin="${escHtml(orig.key)}" title="${escHtml(t("import.toggle_origin_tip"))}" />
+              <button type="button" class="origin-chip-btn" data-fo="${escHtml(orig.key)}" title="${escHtml(t("import.filter_by_origin_tip"))}">
                 <span>${originIcon(orig.kind)} ${escHtml(orig.label)}</span>
                 <span class="origin-chip-cnt" data-origin="${escHtml(orig.key)}">(${st.selected}/${st.total})</span>
               </button>
@@ -365,25 +594,26 @@ export function renderImportView(container) {
 
     <div class="sticky-toolbar">
       <div class="ed-tabs" style="margin-bottom:10px">
-        <button class="ed-tab ${filterKind === "all" && filterStatus === "all" ? "active" : ""}" data-fk="all" type="button">全部 (${s.total_items})</button>
-        ${s.chara_f ? `<button class="ed-tab ${filterKind === "chara_f" ? "active" : ""}" data-fk="chara_f" type="button">女角色卡 (${s.chara_f})</button>` : ""}
-        ${s.chara_m ? `<button class="ed-tab ${filterKind === "chara_m" ? "active" : ""}" data-fk="chara_m" type="button">男角色卡 (${s.chara_m})</button>` : ""}
-        ${s.coordinate ? `<button class="ed-tab ${filterKind === "coordinate" ? "active" : ""}" data-fk="coordinate" type="button">服装卡 (${s.coordinate})</button>` : ""}
-        ${s.scene ? `<button class="ed-tab ${filterKind === "scene" ? "active" : ""}" data-fk="scene" type="button">场景卡 (${s.scene})</button>` : ""}
-        ${s.zipmod ? `<button class="ed-tab ${filterKind === "zipmod" ? "active" : ""}" data-fk="zipmod" type="button">zipmod (${s.zipmod})</button>` : ""}
+        <button class="ed-tab ${filterKind === "all" && filterStatus === "all" ? "active" : ""}" data-fk="all" type="button">${escHtml(t("common.all"))} (${s.total_items})</button>
+        ${s.chara_f ? `<button class="ed-tab ${filterKind === "chara_f" ? "active" : ""}" data-fk="chara_f" type="button">${escHtml(t("kind.chara_f"))} (${s.chara_f})</button>` : ""}
+        ${s.chara_m ? `<button class="ed-tab ${filterKind === "chara_m" ? "active" : ""}" data-fk="chara_m" type="button">${escHtml(t("kind.chara_m"))} (${s.chara_m})</button>` : ""}
+        ${s.coordinate ? `<button class="ed-tab ${filterKind === "coordinate" ? "active" : ""}" data-fk="coordinate" type="button">${escHtml(t("kind.coordinate"))} (${s.coordinate})</button>` : ""}
+        ${s.scene ? `<button class="ed-tab ${filterKind === "scene" ? "active" : ""}" data-fk="scene" type="button">${escHtml(t("kind.scene"))} (${s.scene})</button>` : ""}
+        ${s.zipmod ? `<button class="ed-tab ${filterKind === "zipmod" ? "active" : ""}" data-fk="zipmod" type="button">${escHtml(t("kind.zipmod"))} (${s.zipmod})</button>` : ""}
+        ${s.plugin ? `<button class="ed-tab ${filterKind === "plugin" ? "active" : ""}" data-fk="plugin" type="button">${escHtml(t("kind.plugin"))} (${s.plugin})</button>` : ""}
         <span style="margin-left:auto"></span>
-        ${s.conflicts ? `<button class="pill ${filterStatus === "conflict" ? "active" : ""}" data-fs="conflict" type="button">${icon("warning", "ico-sm")} 版本冲突 (${s.conflicts})</button>` : ""}
-        <button class="pill ${filterStatus === "dup" ? "active" : ""}" data-fs="dup" type="button">重复 (${s.duplicates})</button>
+        ${s.conflicts ? `<button class="pill ${filterStatus === "conflict" ? "active" : ""}" data-fs="conflict" type="button">${icon("warning", "ico-sm")} ${escHtml(t("import.filter_conflict", { count: s.conflicts }))}</button>` : ""}
+        <button class="pill ${filterStatus === "dup" ? "active" : ""}" data-fs="dup" type="button">${escHtml(t("import.filter_dup", { count: s.duplicates }))}</button>
       </div>
 
       <div class="toolbar">
-        <button class="btn-secondary" id="btn-sel-all" type="button">全选可入库项</button>
-        <button class="btn-ghost" id="btn-sel-none" type="button">全部取消</button>
-        <input id="imp-search" data-global-search placeholder="筛选文件名 / 来源 / 作者 / GUID… (按 / 聚焦)" value="${escHtml(filterQuery)}" style="width:240px" />
+        <button class="btn-secondary" id="btn-sel-all" type="button">${escHtml(t("import.sel_all_importable"))}</button>
+        <button class="btn-ghost" id="btn-sel-none" type="button">${escHtml(t("import.sel_none"))}</button>
+        <input id="imp-search" data-global-search placeholder="${escHtml(t("import.search_placeholder"))}" value="${escHtml(filterQuery)}" style="width:240px" />
         <div style="display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap">
-          <input id="batch-author" placeholder="批量指定作者目录…" style="width:165px" />
-          <button class="btn-secondary" id="btn-apply-author" type="button">应用到已勾选</button>
-          <button class="btn-ghost" id="btn-reset-import" type="button">重新选择</button>
+          <input id="batch-author" placeholder="${escHtml(t("import.batch_author_placeholder"))}" style="width:165px" />
+          <button class="btn-secondary" id="btn-apply-author" type="button">${escHtml(t("import.apply_to_selected"))}</button>
+          <button class="btn-ghost" id="btn-reset-import" type="button">${escHtml(t("import.reselect"))}</button>
         </div>
       </div>
     </div>
@@ -393,7 +623,7 @@ export function renderImportView(container) {
 
     ${currentSession.skipped.length ? `
       <details class="editorial-panel" style="margin-top:14px">
-        <summary style="cursor:pointer;font-weight:600">已自动跳过 ${currentSession.skipped.length} 个非卡片/覆盖资源文件（点击展开）</summary>
+        <summary style="cursor:pointer;font-weight:600">${escHtml(t("import.skipped_summary", { count: currentSession.skipped.length }))}</summary>
         <div style="margin-top:8px;max-height:220px;overflow:auto">
           ${currentSession.skipped.slice(0, 120).map((sk) => `<div class="item-sub">• ${escHtml(sk.name)} — ${escHtml(sk.reason)} (${escHtml(sk.origin)})</div>`).join("")}
         </div>
@@ -402,10 +632,10 @@ export function renderImportView(container) {
 
     <div class="sticky-bar">
       <div>
-        <b id="imp-sel-count" class="mono-num">已勾选 ${selectedCount} 项</b>
-        <span class="item-sub" style="margin-left:10px">绝不覆盖已有文件，版本升级将先备份旧版至 <code>${escHtml(backupRoot)}</code></span>
+        <b id="imp-sel-count" class="mono-num">${escHtml(t("import.selected_count", { count: selectedCount }))}</b>
+        <span class="item-sub" style="margin-left:10px">${escHtml(t("import.safety_hint", { root: backupRoot }))}</span>
       </div>
-      <button class="btn-primary" id="btn-confirm-import" type="button" ${selectedCount === 0 ? "disabled" : ""}>${icon("check", "ico-sm")} 确认导入 ${selectedCount} 项</button>
+      <button class="btn-primary" id="btn-confirm-import" type="button" ${selectedCount === 0 ? "disabled" : ""}>${icon("check", "ico-sm")} ${escHtml(t("import.confirm_import", { count: selectedCount }))}</button>
     </div>
   `;
 
@@ -418,7 +648,7 @@ export function renderImportView(container) {
       if (filterStatus === "conflict" && it.status !== "version_conflict") return false;
       if (filterStatus === "dup" && !["duplicate", "dup_in_batch"].includes(it.status)) return false;
       if (ql) {
-        const hay = `${it.name} ${it.display_name || ""} ${it.author || ""} ${it.folder || ""} ${it.guid || ""} ${it.origin || ""} ${it.origin_label || ""} ${it.rel_path || ""} ${it.reason || ""}`.toLowerCase();
+        const hay = `${it.name} ${it.display_name || ""} ${it.author || ""} ${it.folder || ""} ${it.plugin_rel_path || ""} ${it.repo_url || ""} ${it.repo_slug || ""} ${it.guid || ""} ${it.origin || ""} ${it.origin_label || ""} ${it.rel_path || ""} ${it.reason || ""}`.toLowerCase();
         if (!hay.includes(ql)) return false;
       }
       return true;
@@ -436,7 +666,7 @@ export function renderImportView(container) {
 
     let listBodyHtml = "";
     if (!visible.length) {
-      listBodyHtml = `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted)">${onlySelected ? "当前筛选下暂无已勾选项" : "当前筛选条件无匹配项"}</div>`;
+      listBodyHtml = `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted)">${escHtml(onlySelected ? t("import.no_selected_match") : t("import.no_match"))}</div>`;
     } else if (groupByOrigin) {
       const groups = new Map();
       for (const it of visible) {
@@ -444,7 +674,7 @@ export function renderImportView(container) {
         if (!groups.has(og)) {
           groups.set(og, {
             key: og,
-            label: it.origin_label || it.origin || "本地散落文件",
+            label: it.origin_label || it.origin || t("import.local_files"),
             kind: it.origin_kind || "file",
             rows: [],
           });
@@ -457,18 +687,21 @@ export function renderImportView(container) {
         const kindCounts = {};
         st.items.forEach((x) => { kindCounts[x.kind] = (kindCounts[x.kind] || 0) + 1; });
         const kindBadges = Object.entries(kindCounts).map(([k, cnt]) => {
-          const [kl, kc] = KIND_BADGE[k] || [k, "b-muted"];
-          return `<span class="badge ${kc}">${kl} ${cnt}</span>`;
+          const [kl, kc] = getKindBadge(k);
+          return `<span class="badge ${kc}">${escHtml(kl)} ${cnt}</span>`;
         }).join(" ");
+        const hasPlugins = st.items.some((x) => x.kind === "plugin");
+        const hasNonPlugins = st.items.some((x) => x.kind !== "plugin");
         return `
           <div class="import-group">
             <div class="import-group-header">
-              <input type="checkbox" class="imp-group-chk" data-origin="${escHtml(grp.key)}" title="勾选/取消该来源全部内容" />
-              <button type="button" class="import-group-toggle" data-toggle-origin="${escHtml(grp.key)}" title="展开/折叠">${icon(collapsed ? "chevron-right" : "chevron-down", "ico-sm")}</button>
+              <input type="checkbox" class="imp-group-chk" data-origin="${escHtml(grp.key)}" title="${escHtml(t("import.toggle_origin_tip"))}" />
+              <button type="button" class="import-group-toggle" data-toggle-origin="${escHtml(grp.key)}" title="${escHtml(collapsed ? t("common.expand") : t("common.collapse"))}">${icon(collapsed ? "chevron-right" : "chevron-down", "ico-sm")}</button>
               <span class="import-group-title">${originIcon(grp.kind)} ${escHtml(grp.label)}</span>
               ${kindBadges}
-              <span class="item-sub imp-group-cnt mono-num" data-origin="${escHtml(grp.key)}" style="margin-left:auto">已选 ${st.selected} / 共 ${st.total}</span>
-              <button type="button" class="btn-ghost btn-sm imp-group-author" data-origin="${escHtml(grp.key)}">整组设作者</button>
+              <span class="item-sub imp-group-cnt mono-num" data-origin="${escHtml(grp.key)}" style="margin-left:auto">${escHtml(t("import.group_count", { selected: st.selected, total: st.total }))}</span>
+              ${hasPlugins ? `<button type="button" class="btn-ghost btn-sm imp-group-repo" data-origin="${escHtml(grp.key)}">${icon("github", "ico-sm")} ${escHtml(t("import.group_set_repo"))}</button>` : ""}
+              ${hasNonPlugins ? `<button type="button" class="btn-ghost btn-sm imp-group-author" data-origin="${escHtml(grp.key)}">${escHtml(t("import.group_set_author"))}</button>` : ""}
             </div>
             ${collapsed ? "" : `<div class="import-list">${grp.rows.map(renderImportRow).join("")}</div>`}
           </div>
@@ -480,9 +713,9 @@ export function renderImportView(container) {
 
     const pagerHtml = totalPages > 1 ? `
       <div class="toolbar" style="margin-top:12px;justify-content:center">
-        <button class="btn-ghost" id="imp-pg-prev" type="button" ${importPage <= 1 ? "disabled" : ""}>上一页</button>
-        <span class="item-sub mono-num">第 ${importPage} / ${totalPages} 页（共 ${visibleAll.length} 项）</span>
-        <button class="btn-ghost" id="imp-pg-next" type="button" ${importPage >= totalPages ? "disabled" : ""}>下一页</button>
+        <button class="btn-ghost" id="imp-pg-prev" type="button" ${importPage <= 1 ? "disabled" : ""}>${escHtml(t("common.prev_page"))}</button>
+        <span class="item-sub mono-num">${escHtml(t("common.page_of_count", { page: importPage, total: totalPages, count: visibleAll.length }))}</span>
+        <button class="btn-ghost" id="imp-pg-next" type="button" ${importPage >= totalPages ? "disabled" : ""}>${escHtml(t("common.next_page"))}</button>
       </div>
     ` : "";
 
@@ -512,6 +745,37 @@ export function renderImportView(container) {
         renderImportListRegion();
       };
     });
+    region.querySelectorAll(".imp-group-repo").forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.origin;
+        const origLabel = origins.find((o) => o.key === key)?.label || key;
+        const sampleRepo = items.find((it) => (it.origin_group || "local_files") === key && it.kind === "plugin" && it.repo_url)?.repo_url || "";
+        openModal(`
+          <h3>${escHtml(t("import.group_repo_title"))}</h3>
+          <p class="item-sub" style="margin-bottom:10px">${escHtml(t("import.group_repo_desc", { origin: origLabel }))}</p>
+          <input id="grp-repo-inp" class="mono-num" placeholder="${escHtml(t("plugins.bind_url_ph"))}" value="${escHtml(sampleRepo)}" style="width:100%" />
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+            <button class="btn-ghost" id="m-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+            <button class="btn-primary" id="m-ok" type="button">${escHtml(t("import.group_repo_ok"))}</button>
+          </div>
+        `);
+        document.getElementById("m-cancel").onclick = closeModal;
+        document.getElementById("m-ok").onclick = () => {
+          const val = document.getElementById("grp-repo-inp").value.trim();
+          closeModal();
+          let cnt = 0;
+          items.forEach((it) => {
+            if ((it.origin_group || "local_files") === key && it.kind === "plugin" && it.status !== "error") {
+              it.repo_url = val;
+              it.repo_source = val ? "user" : "none";
+              cnt += 1;
+            }
+          });
+          renderImportListRegion();
+          toast(val ? t("import.group_repo_set_toast", { count: cnt }) : t("import.group_repo_clr_toast", { count: cnt }), "ok");
+        };
+      };
+    });
     region.querySelectorAll(".imp-group-author").forEach((btn) => {
       btn.onclick = () => {
         const key = btn.dataset.origin;
@@ -521,17 +785,17 @@ export function renderImportView(container) {
             if ((it.origin_group || "local_files") === key && it.status !== "error") it.folder = preset;
           });
           renderImportListRegion();
-          toast(`已将该来源所有项目作者目录设为 ${preset}`, "ok");
+          toast(t("import.group_author_toast", { val: preset }), "ok");
           return;
         }
         const origLabel = origins.find((o) => o.key === key)?.label || key;
         openModal(`
-          <h3>整组指定作者目录</h3>
-          <p class="item-sub" style="margin-bottom:10px">来源：<b>${escHtml(origLabel)}</b></p>
-          <input id="grp-author-inp" placeholder="输入目标作者目录名…" style="width:100%" />
+          <h3>${escHtml(t("import.group_author_title"))}</h3>
+          <p class="item-sub" style="margin-bottom:10px">${escHtml(t("import.group_author_desc", { origin: origLabel }))}</p>
+          <input id="grp-author-inp" placeholder="${escHtml(t("import.group_author_placeholder"))}" style="width:100%" />
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
-            <button class="btn-ghost" id="m-cancel" type="button">取消</button>
-            <button class="btn-primary" id="m-ok" type="button">应用到整组</button>
+            <button class="btn-ghost" id="m-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+            <button class="btn-primary" id="m-ok" type="button">${escHtml(t("import.group_author_ok"))}</button>
           </div>
         `);
         attachEditorialCombobox(document.getElementById("grp-author-inp"), allAuthors);
@@ -545,7 +809,7 @@ export function renderImportView(container) {
             if ((it.origin_group || "local_files") === key && it.status !== "error") it.folder = val;
           });
           renderImportListRegion();
-          toast(`已将该来源所有项目作者目录设为 ${val}`, "ok");
+          toast(t("import.group_author_toast", { val }), "ok");
         };
       };
     });
@@ -580,16 +844,46 @@ export function renderImportView(container) {
       };
       if (!inp.disabled) attachEditorialCombobox(inp, allAuthors);
     });
+    region.querySelectorAll("[data-plugin-rel-id]").forEach((inp) => {
+      inp.onchange = () => {
+        const it = items.find((x) => x.id === inp.dataset.pluginRelId);
+        if (it) {
+          const v = inp.value.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+          it.plugin_rel_path = v || `plugins/${it.name}`;
+          it.folder = it.plugin_rel_path;
+        }
+      };
+    });
+    region.querySelectorAll("[data-plugin-repo-id]").forEach((inp) => {
+      inp.onchange = () => {
+        const it = items.find((x) => x.id === inp.dataset.pluginRepoId);
+        if (it) {
+          it.repo_url = inp.value.trim();
+          it.repo_source = it.repo_url ? "user" : "none";
+        }
+      };
+    });
+    region.querySelectorAll("[data-open-repo]").forEach((btn) => {
+      btn.onclick = () => {
+        const url = btn.dataset.openRepo;
+        if (!url) return;
+        api("/api/shell/open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "open_url", target: url }),
+        }).catch((err) => toast(err.message, "err"));
+      };
+    });
     region.querySelectorAll("[data-miss]").forEach((el) => {
       el.onclick = () => {
         const it = items.find((x) => x.id === el.dataset.miss);
         if (!it) return;
         openModal(`
-          <h3>${escHtml(it.display_name)} 缺少 ${it.missing_count} 个 Mod</h3>
+          <h3>${escHtml(t("import.missing_modal_title", { name: it.display_name, count: it.missing_count }))}</h3>
           <div style="max-height:320px;overflow:auto">
             ${it.missing_mods.map((g) => `<div class="item-sub" style="padding:5px 0;border-bottom:1px solid var(--pe-rule)"><code>${escHtml(g)}</code></div>`).join("")}
           </div>
-          <div style="text-align:right;margin-top:14px"><button class="btn-primary" id="m-close" type="button">关闭</button></div>
+          <div style="text-align:right;margin-top:14px"><button class="btn-primary" id="m-close" type="button">${escHtml(t("common.close"))}</button></div>
         `);
         document.getElementById("m-close").onclick = closeModal;
       };
@@ -662,27 +956,43 @@ export function renderImportView(container) {
     if (!val) return;
     items.forEach((it) => { if (it.selected) it.folder = val; });
     renderImportListRegion();
-    toast(`已将勾选项目的作者目录设为 ${val}`, "ok");
+    toast(t("import.batch_author_toast", { val }), "ok");
   };
   document.getElementById("btn-reset-import").onclick = async () => {
-    await api(`/api/import/session/${currentSession.session_id}`, { method: "DELETE" });
-    currentSession = null;
-    renderImportView(container);
+    const { epoch } = getViewSession();
+    const sid = currentSession?.session_id;
+    if (!sid) return;
+    await api(`/api/import/session/${sid}`, { method: "DELETE" });
+    if (currentSession?.session_id === sid) currentSession = null;
+    if (isViewActive("import", epoch)) renderImportView(container);
   };
   document.getElementById("btn-confirm-import").onclick = async () => {
-    const decisions = items.map((it) => ({ id: it.id, selected: it.selected, folder: it.folder }));
+    const { epoch } = getViewSession();
+    const sid = currentSession?.session_id;
+    if (!sid) return;
+    const decisions = items.map((it) => ({
+      id: it.id,
+      selected: it.selected,
+      folder: it.folder,
+      ...(it.kind === "plugin" ? { plugin_rel_path: it.plugin_rel_path || it.folder, repo_url: it.repo_url || "" } : {}),
+    }));
     try {
       const { job_id } = await api("/api/import/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: currentSession.session_id, decisions }),
+        body: JSON.stringify({ session_id: sid, decisions }),
       });
       const res = await runJob(job_id);
-      toast(`导入完成：成功 ${res.imported_count} 项${res.upgraded_count ? `（升级替换 ${res.upgraded_count} 项）` : ""}`, "ok");
-      currentSession = null;
-      renderImportView(container);
+      const parts = [t("import.done_imported", { count: res.imported_count })];
+      if (res.upgraded_count) parts.push(t("import.done_upgraded", { count: res.upgraded_count }));
+      if (res.bound_links?.length) parts.push(t("import.done_bound", { count: res.bound_links.length }));
+      if (res.skipped_downgrades?.length) parts.push(t("import.done_downgrades", { count: res.skipped_downgrades.length }));
+      if (res.failed_count) parts.push(t("import.done_failed", { count: res.failed_count }));
+      toast(t("import.done_toast", { summary: parts.join(", ") }), res.failed_count ? "info" : "ok");
+      if (currentSession?.session_id === sid) currentSession = null;
+      if (isViewActive("import", epoch)) renderImportView(container);
     } catch (e) {
-      toast(`导入失败：${e.message}`, "err");
+      toast(t("import.fail_toast", { msg: e.message }), "err");
     }
   };
 }
