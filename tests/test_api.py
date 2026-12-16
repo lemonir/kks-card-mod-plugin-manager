@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import shutil
+import subprocess
+import sys
+import types
 import zipfile
 from pathlib import Path
 
@@ -188,8 +192,26 @@ def test_api_end_to_end(tmp_path: Path):
         assert client.get(asset_url).status_code == 200
 
 
-def test_dialog_pick_sta_marshaling(tmp_path: Path):
+def test_dialog_pick_sta_marshaling(tmp_path: Path, monkeypatch):
     """验证 /api/dialog/pick 在 WinForms InvokeRequired=True 时通过 BeginInvoke 切到 UI 线程。"""
+    import card_mod_manager.server as srv
+
+    def _forbid_os_modal(*_args, **_kwargs):
+        raise AssertionError("unexpected fallback to OS modal dialog")
+
+    monkeypatch.setattr(srv, "_pick_dialog_fallback", _forbid_os_modal)
+
+    if importlib.util.find_spec("webview") is None:
+        stub_webview = types.ModuleType("webview")
+        stub_webview.FileDialog = types.SimpleNamespace(FOLDER=20, OPEN=10)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "webview", stub_webview)
+
+    if importlib.util.find_spec("clr") is None:
+        monkeypatch.setitem(sys.modules, "clr", types.ModuleType("clr"))
+        stub_sys = types.ModuleType("System")
+        stub_sys.Action = lambda fn: types.SimpleNamespace(Invoke=fn)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "System", stub_sys)
+
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg_path = tmp_path / "config.json"
     save_config(cfg, cfg_path)
@@ -225,6 +247,54 @@ def test_dialog_pick_sta_marshaling(tmp_path: Path):
     assert resp.status_code == 200
     assert resp.json()["paths"] == [str(tmp_path / "demo.zip")]
     assert "begin_invoke" in calls and "activate" in calls
+
+
+def test_dialog_pick_powershell_fallback_when_tkinter_missing(tmp_path: Path, monkeypatch):
+    """验证便携版裁剪 tkinter 后，/api/dialog/pick 自动回退 Windows WinForms PowerShell 选框。"""
+    import builtins
+
+    import card_mod_manager.server as srv
+
+    orig_import = builtins.__import__
+
+    def _no_tk_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "tkinter" or name.startswith("tkinter."):
+            raise ImportError("tkinter excluded in portable bundle")
+        return orig_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _no_tk_import)
+    monkeypatch.setattr(srv.sys, "platform", "win32")
+
+    seen: dict[str, object] = {}
+
+    def _fake_ps_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["env"] = kwargs.get("env")
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout="C:\\a.zip\r\nC:\\b.png\r\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(srv.subprocess, "run", _fake_ps_run)
+
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg_path = tmp_path / "config.json"
+    save_config(cfg, cfg_path)
+    db = IndexDB(tmp_path / "index.sqlite")
+    app = create_app(
+        cfg_path=cfg_path,
+        db=db,
+        manual_links_path=tmp_path / "manual_links.json",
+        window_provider=None,
+    )
+    client = TestClient(app)
+    resp = client.post("/api/dialog/pick", json={"kind": "archives", "initial_dir": str(tmp_path)})
+    assert resp.status_code == 200
+    assert resp.json()["paths"] == ["C:\\a.zip", "C:\\b.png"]
+    assert seen["cmd"][0] == "powershell.exe"
+    assert seen["env"]["KKS_PICK_INIT_DIR"] == str(tmp_path)
 
 
 def test_cards_set_author_and_persist_across_sync(tmp_path: Path):

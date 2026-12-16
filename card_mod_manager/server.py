@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -161,10 +162,67 @@ class JobManager:
                 self._jobs.pop(jid, None)
 
 
+def _pick_dialog_windows_powershell(kind: str, initial_dir: str = "") -> list[str]:
+    """在未打包 tkinter 的便携版或纯浏览器模式下，通过 Windows STA PowerShell WinForms 唤起文件/目录选择框。"""
+    init = initial_dir if initial_dir and Path(initial_dir).is_dir() else str(Path.home())
+    if kind == "folder":
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "[System.Windows.Forms.Application]::EnableVisualStyles(); "
+            "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "if ($env:KKS_PICK_INIT_DIR -and (Test-Path -LiteralPath $env:KKS_PICK_INIT_DIR)) { $dlg.SelectedPath = $env:KKS_PICK_INIT_DIR }; "
+            "$dlg.ShowNewFolderButton = $true; "
+            "if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) { "
+            "[Console]::Out.WriteLine($dlg.SelectedPath) }"
+        )
+    else:
+        if kind == "cards":
+            flt = "Cards (*.png)|*.png|All files (*.*)|*.*"
+        else:
+            flt = "Archives, Cards, Mods & Plugins (*.zip;*.7z;*.rar;*.png;*.zipmod;*.zipmod_;*.xltd;*.dll)|*.zip;*.7z;*.rar;*.png;*.zipmod;*.zipmod_;*.xltd;*.dll|All files (*.*)|*.*"
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "[System.Windows.Forms.Application]::EnableVisualStyles(); "
+            "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+            "if ($env:KKS_PICK_INIT_DIR -and (Test-Path -LiteralPath $env:KKS_PICK_INIT_DIR)) { $dlg.InitialDirectory = $env:KKS_PICK_INIT_DIR }; "
+            "$dlg.Multiselect = $true; "
+            f"$dlg.Filter = '{flt}'; "
+            "if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { "
+            "$dlg.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }"
+        )
+
+    env = os.environ.copy()
+    env["KKS_PICK_INIT_DIR"] = init
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=creation_flags,
+            timeout=300,
+        )
+    except Exception:
+        return []
+    if proc.returncode != 0:
+        return []
+    return [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+
+
 def _pick_dialog_fallback(kind: str, initial_dir: str = "") -> list[str]:
-    """使用 tkinter 文件/文件夹选择框（线程独立初始化）。"""
-    import tkinter as tk
-    from tkinter import filedialog
+    """使用 tkinter 文件/文件夹选择框（线程独立初始化）；未打包 tkinter 时回退 Windows WinForms。"""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError:
+        if sys.platform == "win32":
+            return _pick_dialog_windows_powershell(kind, initial_dir)
+        return []
 
     root = tk.Tk()
     root.withdraw()

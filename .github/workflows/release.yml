@@ -18,6 +18,7 @@ jobs:
           - { arch: x86, runner: windows-latest, py_arch: x86 }
           - { arch: arm64, runner: windows-11-arm, py_arch: arm64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -44,6 +45,7 @@ jobs:
               pip install --no-deps -e .
               python -c "import importlib.util, pathlib; spec = importlib.util.find_spec('kkloader'); assert spec and spec.origin; p = pathlib.Path(spec.origin); s = p.read_text(encoding='utf-8'); target = 'from .HoneycomeSceneData import HoneycomeSceneData  # noqa'; repl = 'try:\n    from .HoneycomeSceneData import HoneycomeSceneData  # noqa\nexcept ImportError:\n    HoneycomeSceneData = None  # type: ignore'; assert target in s or 'except ImportError:' in s; p.write_text(s.replace(target, repl), encoding='utf-8') if target in s else None; print('Patched kkloader optional HoneycomeSceneData import for ARM64')"
             fi
+            python -c "import importlib.util as u; print({m: bool(u.find_spec(m)) for m in ('webview','clr','kkloader','PIL','PyInstaller')})"
           else
             if ! pip install -e ".[dev,build]"; then
               echo "Editable install with extras failed; installing core deps + pyinstaller"
@@ -57,7 +59,7 @@ jobs:
         env:
           KKS_GAME_DIR: ""
           PYTHONIOENCODING: utf-8
-        run: pytest -q
+        run: pytest -v --tb=short
 
       - name: Build portable package and smoke test
         shell: bash
