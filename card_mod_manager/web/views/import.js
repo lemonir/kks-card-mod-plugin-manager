@@ -4,6 +4,7 @@ import { t } from "/web/i18n/index.js";
 import { icon } from "/web/icons.js";
 
 let currentSession = null;
+let cancelingSessionId = null;
 let filterKind = "all";
 let filterStatus = "all";
 let filterOrigin = "all";
@@ -122,8 +123,8 @@ function syncOriginCheckboxes(container) {
     const key = chk.dataset.origin;
     const st = getOriginStats(items, key);
     chk.disabled = st.selectable === 0;
-    chk.checked = st.selectable > 0 && st.selected === st.total;
-    chk.indeterminate = st.selected > 0 && st.selected < st.total;
+    chk.checked = st.selectable > 0 && st.selected === st.selectable;
+    chk.indeterminate = st.selected > 0 && st.selected < st.selectable;
     const chipCnt = container.querySelector(`.origin-chip-cnt[data-origin="${CSS.escape(key)}"]`);
     if (chipCnt) chipCnt.textContent = `(${st.selected}/${st.total})`;
     const grpCnt = container.querySelector(`.imp-group-cnt[data-origin="${CSS.escape(key)}"]`);
@@ -131,17 +132,33 @@ function syncOriginCheckboxes(container) {
   });
 }
 
-function updateStickyBar(container) {
+function updateStickyBar(container, visibleItems = null) {
   if (!currentSession) return;
   const selectedCount = currentSession.items.filter((i) => i.selected).length;
   const countEl = container.querySelector("#imp-sel-count");
   const onlySelLbl = container.querySelector("#imp-only-sel-count");
   const btn = container.querySelector("#btn-confirm-import");
+  const selNoneBtn = container.querySelector("#btn-sel-none");
+  const selAllBtn = container.querySelector("#btn-sel-all");
+  const applyAuthorBtn = container.querySelector("#btn-apply-author");
+  const visNoneBtn = container.querySelector("#imp-vis-none");
+  const visAllBtn = container.querySelector("#imp-vis-all");
   if (countEl) countEl.textContent = t("import.selected_count", { count: selectedCount });
   if (onlySelLbl) onlySelLbl.textContent = t("import.only_selected", { count: selectedCount });
   if (btn) {
-    btn.disabled = selectedCount === 0;
+    btn.disabled = selectedCount === 0 || cancelingSessionId === currentSession.session_id;
     btn.innerHTML = `${icon("check", "ico-sm")} ${escHtml(t("import.confirm_import", { count: selectedCount }))}`;
+  }
+  if (selNoneBtn) selNoneBtn.disabled = selectedCount === 0;
+  if (selAllBtn) selAllBtn.disabled = !currentSession.items.some((i) => i.status === "import" && !i.selected);
+  if (applyAuthorBtn) applyAuthorBtn.disabled = selectedCount === 0;
+  if (Array.isArray(visibleItems)) {
+    if (visNoneBtn) visNoneBtn.disabled = !visibleItems.some((i) => i.selected);
+    if (visAllBtn) {
+      visAllBtn.disabled = !visibleItems.some(
+        (i) => i.status !== "error" && !i.selected && (i.status === "import" || filterStatus === "conflict" || filterStatus === "dup")
+      );
+    }
   }
 }
 
@@ -635,7 +652,10 @@ export function renderImportView(container) {
         <b id="imp-sel-count" class="mono-num">${escHtml(t("import.selected_count", { count: selectedCount }))}</b>
         <span class="item-sub" style="margin-left:10px">${escHtml(t("import.safety_hint", { root: backupRoot }))}</span>
       </div>
-      <button class="btn-primary" id="btn-confirm-import" type="button" ${selectedCount === 0 ? "disabled" : ""}>${icon("check", "ico-sm")} ${escHtml(t("import.confirm_import", { count: selectedCount }))}</button>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn-ghost" id="btn-cancel-import" type="button">${icon("close", "ico-sm")} ${escHtml(t("import.cancel_import"))}</button>
+        <button class="btn-primary" id="btn-confirm-import" type="button" ${selectedCount === 0 ? "disabled" : ""}>${icon("check", "ico-sm")} ${escHtml(t("import.confirm_import", { count: selectedCount }))}</button>
+      </div>
     </div>
   `;
 
@@ -721,7 +741,7 @@ export function renderImportView(container) {
 
     region.innerHTML = `${listBodyHtml}${pagerHtml}`;
     syncOriginCheckboxes(container);
-    updateStickyBar(container);
+    updateStickyBar(container, visibleAll);
 
     region.querySelectorAll("[data-fo]").forEach((b) => {
       b.onclick = () => {
@@ -827,7 +847,7 @@ export function renderImportView(container) {
           renderImportListRegion();
           return;
         }
-        updateStickyBar(container);
+        updateStickyBar(container, getVisibleAll());
         syncOriginCheckboxes(container);
       };
     });
@@ -958,18 +978,50 @@ export function renderImportView(container) {
     renderImportListRegion();
     toast(t("import.batch_author_toast", { val }), "ok");
   };
-  document.getElementById("btn-reset-import").onclick = async () => {
+  async function cancelImportSession() {
     const { epoch } = getViewSession();
     const sid = currentSession?.session_id;
-    if (!sid) return;
-    await api(`/api/import/session/${sid}`, { method: "DELETE" });
-    if (currentSession?.session_id === sid) currentSession = null;
+    if (!sid || cancelingSessionId === sid) return;
+    cancelingSessionId = sid;
+    const resetBtn = document.getElementById("btn-reset-import");
+    const cancelBtn = document.getElementById("btn-cancel-import");
+    const confirmBtn = document.getElementById("btn-confirm-import");
+    if (resetBtn) resetBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+    let deleted = false;
+    try {
+      await api(`/api/import/session/${sid}`, { method: "DELETE" });
+      deleted = true;
+    } catch (e) {
+      if (e?.status === 404) {
+        deleted = true;
+      } else {
+        toast(t("import.fail_toast", { msg: e.message }), "err");
+      }
+    } finally {
+      if (cancelingSessionId === sid) cancelingSessionId = null;
+    }
+    if (!deleted) {
+      if (isViewActive("import", epoch) && currentSession?.session_id === sid) {
+        if (resetBtn) resetBtn.disabled = false;
+        if (cancelBtn) cancelBtn.disabled = false;
+        updateStickyBar(container, getVisibleAll());
+      }
+      return;
+    }
+    if (currentSession?.session_id === sid) {
+      currentSession = null;
+      resetImportFilters();
+    }
     if (isViewActive("import", epoch)) renderImportView(container);
-  };
+  }
+  document.getElementById("btn-reset-import").onclick = cancelImportSession;
+  document.getElementById("btn-cancel-import").onclick = cancelImportSession;
   document.getElementById("btn-confirm-import").onclick = async () => {
     const { epoch } = getViewSession();
     const sid = currentSession?.session_id;
-    if (!sid) return;
+    if (!sid || cancelingSessionId === sid) return;
     const decisions = items.map((it) => ({
       id: it.id,
       selected: it.selected,

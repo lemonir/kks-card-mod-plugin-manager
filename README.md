@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/pywebview-Desktop_UI-222222?style=flat-square&logo=windows&logoColor=white" alt="pywebview" />
   <img src="https://img.shields.io/badge/i18n-简中%20%7C%20繁中%20%7C%20EN%20%7C%20日本語-A63D2B?style=flat-square" alt="4 Languages" />
   <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml"><img src="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.0-blue?style=flat-square" alt="Release v2.2.0" /></a>
+  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.1-blue?style=flat-square" alt="Release v2.2.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -72,9 +72,9 @@
 
 前往 [GitHub Releases](https://github.com/lemonir/kks-card-mod-plugin-manager/releases) 下载对应架构的便携压缩包：
 
-- `KKS-Studio-Desk-v2.2.0-win-x64-portable.zip`（绝大多数 64 位 Windows 电脑）
-- `KKS-Studio-Desk-v2.2.0-win-x86-portable.zip`（32 位 Windows 环境）
-- `KKS-Studio-Desk-v2.2.0-win-arm64-portable.zip`（Windows ARM64 笔记本）
+- `KKS-Studio-Desk-v2.2.1-win-x64-portable.zip`（绝大多数 64 位 Windows 电脑）
+- `KKS-Studio-Desk-v2.2.1-win-x86-portable.zip`（32 位 Windows 环境）
+- `KKS-Studio-Desk-v2.2.1-win-arm64-portable.zip`（Windows ARM64 笔记本）
 
 解压到**任意可写目录**（例如 `D:\KKS-Studio-Desk`，请勿放入只读的 `Program Files`），双击 `KKS-Studio-Desk.exe` 即可启动：
 - **彻底自包含、零外部残留**：`config.json`、`runtime/`、索引、日志、临时解包目录以及 `WEBVIEW2_USER_DATA_FOLDER` 全部留在程序目录内部，绝不往 `%LOCALAPPDATA%`、`%APPDATA%` 或 `%TEMP%` 写入额外文件；删除文件夹即可完全卸载。

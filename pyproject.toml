@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kks-card-mod-plugin-manager"
-version = "2.2.0"
+version = "2.2.1"
 description = "KKS Studio Desk — 恋活 Koikatsu Sunshine (KKS) 角色卡 / 服装卡 / 场景卡 / Zipmod / BepInEx 插件一站式绿色桌面工具"
 readme = "README.md"
 license = { text = "MIT" }

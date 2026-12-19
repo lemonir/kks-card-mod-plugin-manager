@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/pywebview-Desktop_UI-222222?style=flat-square&logo=windows&logoColor=white" alt="pywebview" />
   <img src="https://img.shields.io/badge/i18n-ZH--CN%20%7C%20ZH--TW%20%7C%20EN%20%7C%20JA-A63D2B?style=flat-square" alt="4 Languages" />
   <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml"><img src="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.0-blue?style=flat-square" alt="Release v2.2.0" /></a>
+  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.1-blue?style=flat-square" alt="Release v2.2.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -72,9 +72,9 @@ A lightweight, all-in-one desktop workbench for **Koikatsu Sunshine (KKS)**: **C
 
 Download the portable `.zip` for your Windows architecture from [GitHub Releases](https://github.com/lemonir/kks-card-mod-plugin-manager/releases):
 
-- `KKS-Studio-Desk-v2.2.0-win-x64-portable.zip` (standard 64-bit Windows)
-- `KKS-Studio-Desk-v2.2.0-win-x86-portable.zip` (32-bit Windows)
-- `KKS-Studio-Desk-v2.2.0-win-arm64-portable.zip` (Windows ARM64 laptops)
+- `KKS-Studio-Desk-v2.2.1-win-x64-portable.zip` (standard 64-bit Windows)
+- `KKS-Studio-Desk-v2.2.1-win-x86-portable.zip` (32-bit Windows)
+- `KKS-Studio-Desk-v2.2.1-win-arm64-portable.zip` (Windows ARM64 laptops)
 
 Extract to any **writable folder** (e.g., `D:\KKS-Studio-Desk`; avoid read-only `Program Files`) and launch `KKS-Studio-Desk.exe`:
 - **100% self-contained, zero external litter**: `config.json`, `runtime/`, indexes, logs, temporary staging folders, and `WEBVIEW2_USER_DATA_FOLDER` stay strictly inside the extracted folder (zero writes to `%LOCALAPPDATA%`, `%APPDATA%`, or `%TEMP%`). Delete the folder to uninstall cleanly.

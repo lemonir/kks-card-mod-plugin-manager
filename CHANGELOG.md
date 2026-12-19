@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-19
+
+### Fixed
+- **Settings Live Draft Path Validation**: Added `POST /api/settings/validate` so picking, deriving, or typing unsaved directory paths in Settings updates existence badges in real time without clicking Save first (`fbe396a`).
+- **Import Cancel & Selection UX**: Added a dedicated `Cancel Import` (`取消导入`) button next to `Confirm Import` in the bottom sticky bar, clarified `Deselect All` / `Deselect Filtered` (`取消全选` / `取消当前勾选`) labels across all 4 languages (`zh-CN` / `zh-TW` / `en` / `ja`), dynamically disabled selection buttons when nothing is selected or selectable, made session discard resilient with filter reset, and fixed origin checkbox state when error items are present.
+- **Dynamic User-Agent Version**: Synced HTTP `User-Agent` strings in `missing_mods.py` and `plugins.py` with `card_mod_manager.__version__`.
+
 ## [2.2.0] - 2026-12-16
 
 ### Added

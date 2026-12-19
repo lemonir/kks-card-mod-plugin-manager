@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from . import diagnostics
+from . import __version__, diagnostics
 from .config import BUNDLED_MANUAL_LINKS_PATH, MANUAL_LINKS_PATH, RUNTIME_DIR, temp_root
 from .index_db import IndexDB
 from .parsers import inspect_zipmod, read_zipmod_manifest
@@ -22,7 +22,7 @@ from .safety import ToolError, safe_copy, safe_target
 
 ProgressCB = Callable[[int, int, str], None]
 
-UA = "KKS-Studio-Desk/2.2.0 (offline-friendly)"
+UA = f"KKS-Studio-Desk/{__version__} (offline-friendly)"
 HREF_RE = re.compile(r'href="([^"]+)"', re.IGNORECASE)
 ZIPMOD_RE = re.compile(r"\.(zipmod|zipmod_|zip)$", re.IGNORECASE)
 ART_RE = re.compile(

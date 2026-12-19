@@ -192,6 +192,7 @@ export default {
   "import.batch_author_placeholder": "Batch author folder…",
   "import.apply_to_selected": "Apply to Selected",
   "import.reselect": "Start Over",
+  "import.cancel_import": "Cancel Import",
   "import.skipped_summary": "Skipped {count} non-card or unrelated files (click to expand)",
   "import.selected_count": "{count} selected",
   "import.safety_hint": "Never overwrites silently; replaced versions are backed up to {root}",

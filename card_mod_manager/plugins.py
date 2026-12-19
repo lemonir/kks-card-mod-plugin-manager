@@ -17,7 +17,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Callable
 
-from . import diagnostics
+from . import __version__, diagnostics
 from .archives import ARCHIVE_EXTS, extract_archive
 from .config import (
     PLUGIN_CATALOG_PATH,
@@ -37,6 +37,7 @@ from .safety import (
 )
 
 ProgressCB = Callable[[int, int, str], None]
+USER_AGENT = f"KKS-Studio-Desk/{__version__}"
 
 PLUGIN_CACHE_PATH = RUNTIME_DIR / "cache" / "plugin_updates.json"
 PLUGIN_CRC_CACHE_PATH = RUNTIME_DIR / "cache" / "plugin_crc_cache.json"
@@ -912,7 +913,7 @@ def _inspect_remote_zip_entries(
         req = urllib.request.Request(
             asset_url,
             headers={
-                "User-Agent": "KKS-Studio-Desk/2.2.0",
+                "User-Agent": USER_AGENT,
                 "Range": range_header,
                 "Accept-Encoding": "identity",
             },
@@ -1498,7 +1499,7 @@ def _build_opener(cfg: dict[str, Any]) -> urllib.request.OpenerDirector:
 
 def _github_headers(cfg: dict[str, Any], etag: str = "") -> dict[str, str]:
     headers = {
-        "User-Agent": "KKS-Studio-Desk/2.2.0",
+        "User-Agent": USER_AGENT,
         "Accept": "application/vnd.github+json",
     }
     token = str((cfg.get("plugins") or {}).get("github_token") or "").strip()
@@ -1790,7 +1791,7 @@ def _download_url_to_file(
     p_cfg = cfg.get("plugins") or {}
     timeout = max(15, int(p_cfg.get("download_timeout") or 180))
     opener = _build_opener(cfg)
-    req = urllib.request.Request(url, headers={"User-Agent": "KKS-Studio-Desk/2.2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
 
     dst_file.parent.mkdir(parents=True, exist_ok=True)
     with opener.open(req, timeout=timeout) as resp:
