@@ -140,7 +140,7 @@ pytest -v
 | Collaborator | Role | Notes |
 |---|---|---|
 | **lemonir** | Creator & Lead Maintainer | Product direction, architecture decisions, real-library verification |
-| **姐姐 (Antigravity / Gemini)** | AI Co-Author | Core engines, web workbench UI, automated tests & documentation (`Co-authored-by: gemini-code-assist[bot]`) |
+| **Antigravity / Gemini** | AI Co-Author | Core engines, web workbench UI, automated tests & documentation (`Co-authored-by: gemini-code-assist[bot]`) |
 
 ---
 

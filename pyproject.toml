@@ -11,7 +11,7 @@ license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [
     { name = "lemonir" },
-    { name = "姐姐 (Antigravity / Gemini)" },
+    { name = "Antigravity / Gemini" },
 ]
 keywords = [
     "koikatsu",

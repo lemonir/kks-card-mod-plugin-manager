@@ -181,7 +181,7 @@ pytest -v
 | 协作者 | 角色 | 说明 |
 |---|---|---|
 | **lemonir** | 项目发起人与主开发者 | 需求定义、架构拍板、实机验证与库内规则把关 |
-| **姐姐 (Antigravity / Gemini)** | AI 联合协作者 | 核心引擎实现、前端工作台构建、自动化测试与工程文档（Git 提交附 `Co-authored-by: gemini-code-assist[bot]`） |
+| **Antigravity / Gemini** | AI 联合协作者 | 核心引擎实现、前端工作台构建、自动化测试与工程文档（Git 提交附 `Co-authored-by: gemini-code-assist[bot]`） |
 
 ---
 
