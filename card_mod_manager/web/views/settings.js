@@ -18,6 +18,8 @@ let debugLogLimit = 200;
 let debugFetchSeq = 0;
 let settingsFetchSeq = 0;
 let langSaveSeq = 0;
+let pathValidateSeq = 0;
+let pathValidateTimer = null;
 
 function getPathFields() {
   return [
@@ -92,16 +94,68 @@ function updateStickyStatus(container) {
 function renderPathDot(key) {
   const info = pathStatus[key];
   const rawVal = (draft?.paths?.[key] || "").trim();
-  if (!rawVal && !(info && info.derived)) {
-    return `<span class="path-status-dot is-unset">${escHtml(t("settings.path_unset"))}</span>`;
-  }
-  if (!info) {
+  if (!rawVal) {
+    if (key === "bepinex_root") {
+      const gr = (draft?.paths?.game_root || "").trim();
+      if (!gr) {
+        return `<span class="path-status-dot is-unset">${escHtml(t("settings.path_unset"))}</span>`;
+      }
+      if (!info || !info.derived || (pathStatus?.game_root?.path || "").trim() !== gr) {
+        return `<span class="path-status-dot is-unset">${escHtml(t("settings.path_pending"))}</span>`;
+      }
+    } else {
+      return `<span class="path-status-dot is-unset">${escHtml(t("settings.path_unset"))}</span>`;
+    }
+  } else if (!info || info.derived || (info.path || "").trim() !== rawVal) {
     return `<span class="path-status-dot is-unset">${escHtml(t("settings.path_pending"))}</span>`;
   }
   if (info.is_dir) {
     return `<span class="path-status-dot is-ok">${icon("check", "ico-sm")} ${escHtml(info.derived ? t("settings.path_derived_ok") : t("settings.path_ok"))}</span>`;
   }
   return `<span class="path-status-dot is-miss">${icon("warning", "ico-sm")} ${escHtml(info.derived ? t("settings.path_derived_miss") : t("settings.path_miss"))}</span>`;
+}
+
+function patchPathDots(container) {
+  container.querySelectorAll("[data-path-dot]").forEach((el) => {
+    const k = el.dataset.pathDot;
+    el.innerHTML = renderPathDot(k);
+  });
+}
+
+async function validateDraftPaths(container, { showToast = false } = {}) {
+  if (pathValidateTimer) {
+    clearTimeout(pathValidateTimer);
+    pathValidateTimer = null;
+  }
+  if (!draft) return;
+  const seq = ++pathValidateSeq;
+  try {
+    const res = await api("/api/settings/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: draft.paths || {} }),
+    });
+    if (seq !== pathValidateSeq || !draft) return;
+    pathStatus = res.path_status || {};
+    patchPathDots(container);
+    if (showToast) toast(t("settings.path_validated_toast"), "ok");
+  } catch (e) {
+    if (seq !== pathValidateSeq || !draft) return;
+    if (showToast) toast(t("settings.path_validate_fail", { msg: e.message }), "err");
+  }
+}
+
+function scheduleDraftPathValidation(container, delayMs = 260) {
+  if (pathValidateTimer) {
+    clearTimeout(pathValidateTimer);
+    pathValidateTimer = null;
+  }
+  pathValidateSeq += 1;
+  patchPathDots(container);
+  pathValidateTimer = setTimeout(() => {
+    pathValidateTimer = null;
+    validateDraftPaths(container);
+  }, delayMs);
 }
 
 function renderTagEditor(idPrefix, label, items, placeholder, hint = "") {
@@ -389,7 +443,7 @@ function renderTabContent() {
           <div class="item-sub" style="margin-bottom:10px">${escHtml(t("settings.path_quick_desc"))}</div>
           <div class="setting-path-row">
             <input id="set-path-game_root" class="mono-num" value="${escHtml(draft.paths.game_root || "")}" placeholder="${escHtml(t("settings.path_game_ph"))}" />
-            ${renderPathDot("game_root")}
+            <span data-path-dot="game_root">${renderPathDot("game_root")}</span>
             <button class="btn-ghost btn-sm" data-pick-path="game_root" type="button">${icon("folder", "ico-sm")} ${escHtml(t("common.browse"))}</button>
             <button class="btn-primary btn-sm" id="set-btn-derive" type="button">${icon("sparkles", "ico-sm")} ${escHtml(t("settings.path_derive_btn"))}</button>
           </div>
@@ -405,7 +459,7 @@ function renderTabContent() {
               <div class="setting-row">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <span class="setting-label">${escHtml(label)}</span>
-                  ${renderPathDot(k)}
+                  <span data-path-dot="${k}">${renderPathDot(k)}</span>
                 </div>
                 <div class="setting-path-row">
                   <input id="set-path-${k}" data-path-key="${k}" class="mono-num" value="${escHtml(draft.paths[k] || "")}" />
@@ -822,12 +876,14 @@ function renderSettingsBody(container) {
       grInp.oninput = () => {
         draft.paths.game_root = grInp.value.trim();
         updateStickyStatus(container);
+        scheduleDraftPathValidation(container);
       };
     }
     container.querySelectorAll("[data-path-key]").forEach((inp) => {
       inp.oninput = () => {
         draft.paths[inp.dataset.pathKey] = inp.value.trim();
         updateStickyStatus(container);
+        scheduleDraftPathValidation(container);
       };
     });
     container.querySelectorAll("[data-pick-path]").forEach((btn) => {
@@ -844,6 +900,7 @@ function renderSettingsBody(container) {
           if (res.paths?.[0]) {
             draft.paths[k] = res.paths[0];
             renderSettingsBody(container);
+            await validateDraftPaths(container);
           }
         } catch (e) {
           toast(t("settings.browse_fail", { msg: e.message }), "err");
@@ -875,20 +932,14 @@ function renderSettingsBody(container) {
         });
         Object.assign(draft.paths, res.paths || {});
         renderSettingsBody(container);
+        await validateDraftPaths(container);
         toast(t("settings.path_derived_toast"), "ok");
       } catch (e) {
         toast(t("settings.path_derive_fail", { msg: e.message }), "err");
       }
     };
     document.getElementById("set-btn-validate").onclick = async () => {
-      try {
-        const res = await api("/api/settings/validate");
-        pathStatus = res.path_status || {};
-        renderSettingsBody(container);
-        toast(t("settings.path_validated_toast"), "ok");
-      } catch (e) {
-        toast(t("settings.path_validate_fail", { msg: e.message }), "err");
-      }
+      await validateDraftPaths(container, { showToast: true });
     };
   } else if (activeTab === "plugins") {
     document.getElementById("set-gh-token").oninput = (e) => { draft.plugins.github_token = e.target.value.trim(); updateStickyStatus(container); };
@@ -1103,6 +1154,7 @@ function renderSettingsBody(container) {
       };
       aliasError = "";
       renderSettingsBody(container);
+      validateDraftPaths(container);
       toast(t("settings.import_loaded"), "info");
     } catch (e) {
       toast(t("settings.import_fail", { msg: e.message }), "err");
@@ -1114,6 +1166,7 @@ function renderSettingsBody(container) {
     setTheme(draft.ui?.theme || "light", false);
     setLanguage(draft.ui?.language || "auto", false, false);
     renderSettingsBody(container);
+    validateDraftPaths(container);
     toast(t("settings.discard_toast"), "info");
   };
   document.getElementById("set-btn-save").onclick = async () => {
@@ -1146,6 +1199,11 @@ function renderSettingsBody(container) {
 export async function renderSettingsView(container) {
   const { epoch } = getViewSession();
   const seq = ++settingsFetchSeq;
+  if (pathValidateTimer) {
+    clearTimeout(pathValidateTimer);
+    pathValidateTimer = null;
+  }
+  pathValidateSeq += 1;
   if (state.pendingSettingsTab) {
     activeTab = state.pendingSettingsTab;
     state.pendingSettingsTab = null;

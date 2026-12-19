@@ -459,6 +459,10 @@ class DerivePathsReq(BaseModel):
     game_root: str
 
 
+class ValidatePathsReq(BaseModel):
+    paths: dict[str, Any] | None = None
+
+
 class SettingsResetReq(BaseModel):
     section: str = "all"
     include_paths: bool = False
@@ -1171,6 +1175,14 @@ def create_app(
     @app.get("/api/settings/validate")
     def settings_validate():
         return {"path_status": validate_paths(_get_cfg())}
+
+    @app.post("/api/settings/validate")
+    def settings_validate_draft(req: ValidatePathsReq):
+        cur = _get_cfg()
+        if req.paths is None:
+            return {"path_status": validate_paths(cur)}
+        merged_paths = {**(cur.get("paths") or {}), **req.paths}
+        return {"path_status": validate_paths({**cur, "paths": merged_paths})}
 
     @app.post("/api/settings/reset")
     def settings_reset(req: SettingsResetReq):

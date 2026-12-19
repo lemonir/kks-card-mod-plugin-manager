@@ -462,6 +462,30 @@ def test_settings_derive_validate_reset_and_safety_locks(tmp_path: Path):
     assert v_res.status_code == 200
     assert v_res.json()["path_status"]["bepinex_root"]["is_dir"] is True
 
+    # POST /api/settings/validate 实时校验未保存的草稿路径，不修改磁盘 config.json
+    unsaved_root = tmp_path / "unsaved_game"
+    (unsaved_root / "BepInEx").mkdir(parents=True)
+    vp_res = client.post(
+        "/api/settings/validate",
+        json={
+            "paths": {
+                "game_root": str(unsaved_root),
+                "bepinex_root": "",
+                "mods_root": str(unsaved_root / "missing_mods"),
+            }
+        },
+    )
+    assert vp_res.status_code == 200
+    vps = vp_res.json()["path_status"]
+    assert vps["game_root"]["is_dir"] is True
+    assert vps["game_root"]["path"] == str(unsaved_root)
+    assert vps["bepinex_root"]["is_dir"] is True
+    assert vps["bepinex_root"]["derived"] is True
+    assert vps["mods_root"]["is_dir"] is False
+    # 磁盘已保存配置未被篡改
+    v_after = client.get("/api/settings/validate").json()["path_status"]
+    assert v_after["game_root"]["path"] == cfg["paths"]["game_root"]
+
     # 尝试关闭 safety.never_overwrite 必须被强制拉回 True
     tampered = copy.deepcopy(cfg)
     tampered["safety"]["never_overwrite"] = False
