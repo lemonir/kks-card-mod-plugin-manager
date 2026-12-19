@@ -25,8 +25,12 @@ python -m card_mod_manager --selftest
 $env:KKS_GAME_DIR = "D:\Games\Koikatsu Sunshine"
 pytest -v
 
-# 4. （可选）运行只读性能基准或构建绿色便携包
+# 4. （可选）前端 JS 语法与四语言 i18n 对齐检查
+Get-ChildItem card_mod_manager\web -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
+
+# 5. （可选）运行只读性能基准、重新生成示例截图或构建绿色便携包
 python scripts/bench_perf.py --synthetic
+python scripts/capture_screenshots.py
 python scripts/build_portable.py --arch x64 --smoke
 ```
 
@@ -39,6 +43,6 @@ python scripts/build_portable.py --arch x64 --smoke
 
 ## 提交规范
 
-- 推荐提交前缀：`[功能]` / `[修复]` / `[文档]` / `[配置]` / `[测试]` / `[AI]`
+- 推荐遵循 Conventional Commits：`feat:` / `fix:` / `docs:` / `test:` / `chore:`（亦可附中文说明）
 - AI 协助完成的提交请在末尾空一行附带：
   `Co-authored-by: gemini-code-assist[bot] <176961590+gemini-code-assist[bot]@users.noreply.github.com>`

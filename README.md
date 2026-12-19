@@ -55,7 +55,15 @@
 8. **完整系统设置、四语言与调试诊断（08 Settings）**
    - 独立宽屏设置页涵盖「路径一键推导与实时校验」「插件与 GitHub（掩码 Token / 排除规则）」「备份清理周期」「常规与界面（**简体中文 / 繁體中文 / English / 日本語**，默认跟随系统语言自动切换 + 浅色/深色双主题）」「调试与诊断日志（实时日志查看器 + 脱敏 Bug 诊断包导出）」及独立「危险设置专区」（5 项高风险开关默认全关且开启需二次确认）。
 
-> **界面预览**：后续将补充不含私人卡片数据的安全示例截图（支持浅色 / 暗色双主题）。
+## 界面预览
+
+以下截图均由 [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) 基于全合成示例数据自动生成（**不含任何私人卡片或本机路径**），展示定版后的浅色 / 暗色双主题工作台：
+
+| 卡片画廊（浅色模式） | 服装卡智能重命名（暗色模式） |
+| :---: | :---: |
+| ![卡片画廊 - 浅色模式](assets/screenshots/gallery-light.png) | ![服装卡智能重命名 - 暗色模式](assets/screenshots/rename-dark.png) |
+| **着色器冲突去重（浅色模式）** | **BepInEx 插件管理（暗色模式）** |
+| ![着色器冲突去重 - 浅色模式](assets/screenshots/shader-dedup-light.png) | ![BepInEx 插件管理 - 暗色模式](assets/screenshots/plugins-dark.png) |
 
 ---
 
@@ -134,7 +142,9 @@ pytest -v
 - [x] **v2.0.0**：角色卡 / 服装卡 / 场景卡 / Zipmod 导入、画廊、整理去重、缺失诊断下载、纯 KK 包兼容修复与 KK↔KKS 转换
 - [x] **v2.1.0**：BepInEx 插件管理与手动安全更新、备份管理与一键还原中心、宽屏系统设置与全站双主题 UI 统一
 - [x] **v2.2.0**：品牌统一为 **KKS Studio Desk** + 线性 SVG/ICO 徽标、四语言自动适配、仅更新已有插件防护、四层查更与 Debug 诊断包、面向低配笔记本的前后端性能优化及 `x64`/`x86`/`arm64` 零残留绿色便携版发版
-- [ ] **UI 增强**：补充无私人素材的浅色 / 暗色模式示例预览图
+- [x] **v2.2.1**：设置页未保存路径实时校验、导入取消按钮与勾选交互优化
+- [x] **v2.3.0**：MaterialEditor 着色器同名冲突软拦截与去重、服装卡智能重命名（真实子目录分组 + 三级推断 + 无损改名与一键撤销）及画廊 Mod 名称反推搜索
+- [x] **UI 增强**：补充无私人素材的浅色 / 暗色模式示例预览图（[`scripts/capture_screenshots.py`](scripts/capture_screenshots.py)）
 
 ---
 
@@ -143,8 +153,9 @@ pytest -v
 ```text
 .
 ├── .github/                  # Issue / PR 模板、CI 与三架构 Release 工作流
-├── assets/                   # 矢量徽标与多分辨率 Windows .ico 图标
-├── scripts/                  # 图标生成、只读性能基准与绿色便携打包脚本
+├── assets/                   # 矢量徽标、多分辨率 Windows .ico 与示例截图
+│   └── screenshots/          # 浅色 / 暗色双主题合成示例预览图
+├── scripts/                  # 图标生成、截图生成、只读性能基准与绿色便携打包脚本
 ├── card_mod_manager/         # 主程序包（保留包名兼容既有脚本与配置）
 │   ├── web/                  # SPA 前端静态资源（4 语言 i18n + 浅色/暗色双主题）
 │   ├── vendor/kktools/       # 内置卡片二进制解析核心（MIT）
@@ -152,8 +163,9 @@ pytest -v
 │   ├── desktop.py            # pywebview 桌面窗壳 + 零残留 WebView2 路径 + --selftest
 │   ├── server.py             # FastAPI REST API + SSE 进度流 + WebP/304 缩略图服务
 │   ├── index_db.py           # SQLite WAL 增量索引与复合索引查询引擎
-│   ├── importer.py           # 一键导入引擎
-│   ├── organizer.py          # 整理与去重引擎
+│   ├── importer.py           # 一键导入引擎（含着色器冲突软拦截）
+│   ├── organizer.py          # 整理与去重引擎（含 shader_conflict 策略）
+│   ├── coord_renamer.py      # 服装卡智能重命名与一键撤销引擎
 │   ├── missing_mods.py       # 缺失 Mod 诊断与联网下载
 │   ├── kk_compat.py          # 纯 KK Zipmod 兼容扫描与修复
 │   ├── converter.py          # 实验性 KK ↔ KKS 转换

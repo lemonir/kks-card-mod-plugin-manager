@@ -72,6 +72,10 @@ export function renderOrganizeView(container) {
   const pc = state.config.paths;
   if (!orgSrc) orgSrc = pc.mods_import_target;
   if (!orgDst) orgDst = pc.mods_import_target;
+  if (["organize", "dedup", "rename"].includes(state.pendingOrganizeTab)) {
+    tab = state.pendingOrganizeTab;
+    state.pendingOrganizeTab = null;
+  }
 
   const headerHtml = renderChapterHeader({
     num: "03",
@@ -668,6 +672,10 @@ function renderOrganizeTab(body, pc) {
 
 function renderDedupTab(body) {
   const backupRoot = getBackupRoot(state);
+  if (["content_hash", "guid_conflict", "shader_conflict"].includes(state.pendingDedupStrategy)) {
+    ddStrategy = state.pendingDedupStrategy;
+    state.pendingDedupStrategy = null;
+  }
   body.innerHTML = `
     <div class="editorial-panel" style="margin-bottom:14px">
       <div class="toolbar" style="margin-bottom:8px">
@@ -1126,6 +1134,10 @@ function renderDedupTab(body) {
   };
 
   if (dedupPlan) renderDedupList();
+  if (state.pendingOrganizeAutoScan) {
+    state.pendingOrganizeAutoScan = false;
+    document.getElementById("dd-preview")?.click();
+  }
 }
 
 function renderCoordRenameTab(body) {
@@ -1490,5 +1502,9 @@ function renderCoordRenameTab(body) {
     renderResults();
   } else {
     renderResults();
+  }
+  if (state.pendingOrganizeAutoScan) {
+    state.pendingOrganizeAutoScan = false;
+    runPreview(1);
   }
 }

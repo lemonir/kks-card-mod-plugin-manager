@@ -42,6 +42,9 @@ export const state = {
   systemLanguage: "en",
   pendingMissingQuery: null,
   pendingSettingsTab: null,
+  pendingOrganizeTab: null,
+  pendingDedupStrategy: null,
+  pendingOrganizeAutoScan: false,
 };
 
 let editorialScroll = null;
@@ -690,15 +693,28 @@ async function init() {
   );
   bindGlobalShortcuts();
 
+  const params = new URLSearchParams(window.location.search);
+  const qLang = params.get("lang");
+  const qTheme = params.get("theme");
+  const qView = params.get("view");
+  const qTab = params.get("tab");
+  const qStrategy = params.get("strategy");
+  const qAutoScan = params.get("autoscan") === "1";
+
   const savedTheme = localStorage.getItem("cmm_theme_v2");
   const boot = await api("/api/bootstrap");
   state.config = boot.config;
   state.systemLanguage = boot.system_language || "en";
-  initI18n(boot.config?.ui?.language || "auto", state.systemLanguage);
+  const langPref = ["zh-CN", "zh-TW", "en", "ja"].includes(qLang) ? qLang : (boot.config?.ui?.language || "auto");
+  initI18n(langPref, state.systemLanguage);
   refreshShellTexts();
   applyDebugSettings(boot.config);
   updateStatsUI(boot.stats);
-  setTheme(savedTheme || boot.config?.ui?.theme || "light", false);
+  const themePref = (qTheme === "light" || qTheme === "dark") ? qTheme : (savedTheme || boot.config?.ui?.theme || "light");
+  if (qTheme === "light" || qTheme === "dark") {
+    document.documentElement.setAttribute("data-theme", qTheme);
+  }
+  setTheme(themePref, false);
 
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.onclick = () => switchView(b.dataset.view);
@@ -727,8 +743,18 @@ async function init() {
     );
   }
 
-  switchView("import");
-  if ((boot.stats?.mods_total || 0) === 0 && (boot.stats?.chara_f || 0) === 0) {
+  if (qView === "organize" && ["organize", "dedup", "rename"].includes(qTab)) {
+    state.pendingOrganizeTab = qTab;
+  }
+  if (["content_hash", "guid_conflict", "shader_conflict"].includes(qStrategy)) {
+    state.pendingDedupStrategy = qStrategy;
+  }
+  if (qAutoScan) {
+    state.pendingOrganizeAutoScan = true;
+  }
+  const initialView = (qView && VIEW_DEF[qView]) ? qView : "import";
+  switchView(initialView);
+  if ((boot.stats?.mods_total || 0) === 0 && (boot.stats?.chara_f || 0) === 0 && !qView) {
     syncIndex(false);
   }
 }

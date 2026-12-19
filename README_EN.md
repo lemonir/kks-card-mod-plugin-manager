@@ -55,7 +55,15 @@ A lightweight, all-in-one desktop workbench for **Koikatsu Sunshine (KKS)**: **C
 8. **Widescreen Settings, 4 Languages & Debug Diagnostics (08 Settings)**
    - One-click path derivation from `game_root` with live validation dots, masked GitHub Token & exclusion rules, backup retention presets, live **4-language switcher (`zh-CN` / `zh-TW` / `en` / `ja`, OS auto-detected by default)**, dual themes, a **Debug & Diagnostics** tab (live log viewer + sanitized `.zip` Bug Bundle export), and a red-zone Danger Settings tab (5 opt-in overrides gated by confirmation modals).
 
-> **UI Screenshots**: Safe sample screenshots (light & dark themes, without private card data) will be added in a future update.
+## Screenshots
+
+Generated cleanly by [`scripts/capture_screenshots.py`](scripts/capture_screenshots.py) using 100% synthetic demo data (**zero private cards or local user paths**), showcasing both Light and Dark themes:
+
+| Gallery (Light Theme) | Coordinate Smart Rename (Dark Theme) |
+| :---: | :---: |
+| ![Gallery - Light Theme](assets/screenshots/gallery-light.png) | ![Coordinate Smart Rename - Dark Theme](assets/screenshots/rename-dark.png) |
+| **Shader Conflict Dedup (Light Theme)** | **BepInEx Plugins (Dark Theme)** |
+| ![Shader Conflict Dedup - Light Theme](assets/screenshots/shader-dedup-light.png) | ![BepInEx Plugins - Dark Theme](assets/screenshots/plugins-dark.png) |
 
 ---
 
@@ -132,7 +140,9 @@ pytest -v
 - [x] **v2.0.0**: Card & Zipmod import, gallery, organize & dedup, missing mod diagnostics/download, KK-only compat patcher, and KK↔KKS converter
 - [x] **v2.1.0**: BepInEx Plugin Management & Manual Safe Updates, Backup & Restore Center, Widescreen Settings (with Danger Zone), and unified dual-theme UI
 - [x] **v2.2.0**: **KKS Studio Desk** rebrand + SVG/ICO emblem, 4-language auto-detected i18n, existing-files-only plugin updates, 4-layer update check + Debug Diagnostics, low-spec performance overhaul, and zero-litter portable builds (`win-x64` / `win-x86` / `win-arm64`)
-- [ ] **UI Polish**: Add clean sample screenshots for light & dark themes
+- [x] **v2.2.1**: Live unsaved path validation in Settings, import cancel button & clearer selection UX
+- [x] **v2.3.0**: MaterialEditor shader-name conflict guard & dedup, coordinate smart rename (real subdirectory grouping + 3-tier inference + lossless rename & one-click undo), and Gallery mod-inferred name search
+- [x] **UI Polish**: Add clean sample screenshots for light & dark themes ([`scripts/capture_screenshots.py`](scripts/capture_screenshots.py))
 
 ---
 
