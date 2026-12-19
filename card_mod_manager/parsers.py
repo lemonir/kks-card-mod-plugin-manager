@@ -779,8 +779,57 @@ def read_thumbnail_resized(path: Path, width: int, cache_dir: Path) -> tuple[byt
     return data, media
 
 
+_UNITY_VER_RE = re.compile(rb"\d+\.\d+\.\d+[a-z]\d+")
+
+
+def _unity_ver_key(ver: str) -> tuple[int, int, int]:
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", ver or "")
+    if not m:
+        return (0, 0, 0)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _sniff_unity_version(zf: zipfile.ZipFile, bundle_hints: list[str]) -> str:
+    """仅对含 MaterialEditor 着色器声明的包嗅探 .unity3d 头部 Unity 引擎版本。"""
+    u3d_entries = [n for n in zf.namelist() if n.lower().endswith(".unity3d")]
+    if not u3d_entries:
+        return ""
+    norm_map = {n.replace("\\", "/").lower(): n for n in u3d_entries}
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for hint in bundle_hints:
+        hnorm = hint.replace("\\", "/").strip().lstrip("/").lower()
+        if not hnorm:
+            continue
+        for key in (hnorm, f"abdata/{hnorm}"):
+            matched = norm_map.get(key)
+            if matched and matched not in seen:
+                seen.add(matched)
+                candidates.append(matched)
+                break
+        if len(candidates) >= 3:
+            break
+    if not candidates:
+        candidates = u3d_entries[:3]
+    found_vers: list[str] = []
+    for entry in candidates:
+        try:
+            with zf.open(entry, "r") as fh:
+                hdr = fh.read(128)
+            for raw_v in _UNITY_VER_RE.findall(hdr):
+                found_vers.append(raw_v.decode("ascii", errors="ignore"))
+        except Exception:
+            continue
+    if not found_vers:
+        return ""
+    return max(found_vers, key=_unity_ver_key)
+
+
 def read_zipmod_manifest(path: Path, verify_zip: bool = False) -> dict[str, Any]:
-    """解析 zipmod 内 manifest.xml（读取全部 <game> 标签），可选执行 CRC 校验。"""
+    """解析 zipmod 内 manifest.xml（读取全部 <game> 标签与 MaterialEditor 着色器声明），可选执行 CRC 校验。"""
+    shaders: list[str] = []
+    bundle_hints: list[str] = []
+    unity_version = ""
     try:
         with zipfile.ZipFile(path) as z:
             if verify_zip:
@@ -791,15 +840,28 @@ def read_zipmod_manifest(path: Path, verify_zip: bool = False) -> dict[str, Any]
             if not names:
                 raise ToolError("manifest_missing", f"包内缺少 manifest.xml：{path.name}")
             raw = z.read(sorted(names, key=len)[0])
+            try:
+                root = ET.fromstring(raw.decode("utf-8-sig", errors="replace").lstrip("\ufeff"))
+            except Exception as e:
+                raise ToolError("manifest_invalid", f"manifest.xml 解析失败：{path.name} ({e})")
+
+            seen_shaders: set[str] = set()
+            for tag in ("MaterialEditor", "KKS_MaterialEditor"):
+                for me_node in root.findall(tag):
+                    for s_node in me_node.findall("Shader"):
+                        sname = (s_node.attrib.get("Name") or "").strip()
+                        if sname and sname.lower() not in seen_shaders:
+                            seen_shaders.add(sname.lower())
+                            shaders.append(sname)
+                        ab = (s_node.attrib.get("AssetBundle") or "").strip()
+                        if ab and not ab.startswith("Resources.") and ab not in bundle_hints:
+                            bundle_hints.append(ab)
+            if shaders:
+                unity_version = _sniff_unity_version(z, bundle_hints)
     except ToolError:
         raise
     except Exception as e:
         raise ToolError("zip_invalid", f"无法作为 zip 读取：{path.name} ({e})")
-
-    try:
-        root = ET.fromstring(raw.decode("utf-8-sig", errors="replace").lstrip("\ufeff"))
-    except Exception as e:
-        raise ToolError("manifest_invalid", f"manifest.xml 解析失败：{path.name} ({e})")
 
     def child(tag: str) -> str:
         node = root.find(tag)
@@ -835,6 +897,8 @@ def read_zipmod_manifest(path: Path, verify_zip: bool = False) -> dict[str, Any]
         "website": child("website"),
         "description": child("description"),
         "migration_guids": migration_guids,
+        "shaders": shaders,
+        "unity_version": unity_version,
     }
 
 
@@ -911,6 +975,8 @@ def inspect_zipmod(
         "game": (mf.get("game") or "").strip(),
         "games": games,
         "migration_guids": mf.get("migration_guids") or [],
+        "shaders": mf.get("shaders") or [],
+        "unity_version": (mf.get("unity_version") or "").strip(),
         "kks_loadable": is_kks_loadable(games, path.name, err or ""),
         "parse_error": err,
     }

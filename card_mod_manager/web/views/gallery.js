@@ -122,24 +122,28 @@ export async function renderGalleryView(container) {
     if (!lastPageItems.length) {
       grid.innerHTML = `<div class="editorial-panel" style="grid-column:1/-1;text-align:center;color:var(--pe-ink-muted)">${escHtml(t("gallery.empty"))}</div>`;
     } else {
-      grid.innerHTML = lastPageItems.map((it, idx) => `
+      grid.innerHTML = lastPageItems.map((it, idx) => {
+        const effTitle = it.effective_name || it.display_name || it.name;
+        const showModTag = it.card_type === "coordinate" && it.inferred_name;
+        return `
         <button type="button" class="specimen-card" data-idx="${idx}" data-path="${encodeURIComponent(it.path)}">
           <div class="specimen-plate">
-            <img loading="lazy" decoding="async" src="/api/thumb?path=${encodeURIComponent(it.path)}&w=320" alt="${escHtml(it.display_name || it.name)}" />
+            <img loading="lazy" decoding="async" src="/api/thumb?path=${encodeURIComponent(it.path)}&w=320" alt="${escHtml(effTitle)}" />
             <div class="specimen-badges">
               <span class="badge b-indigo">${escHtml(it.game || "KKS")}</span>
+              ${showModTag ? `<span class="badge b-green" title="${escHtml(t("gallery.inferred_tip", { name: it.name }))}">${escHtml(t("gallery.inferred_badge"))}</span>` : ""}
               ${it.missing_count > 0 ? `<span class="badge b-amber">${escHtml(t("gallery.missing_short", { count: it.missing_count }))}</span>` : ""}
             </div>
           </div>
           <div class="specimen-caption">
-            <div class="specimen-name">${escHtml(it.display_name || it.name)}</div>
+            <div class="specimen-name" title="${escHtml(it.name)}">${escHtml(effTitle)}</div>
             <div class="specimen-meta">
               <span class="specimen-author">${escHtml(it.folder_name || t("common.unclassified"))}</span>
               <span>${it.mod_count || 0} Mod</span>
             </div>
           </div>
-        </button>
-      `).join("");
+        </button>`;
+      }).join("");
       grid.onclick = (e) => {
         const card = e.target.closest(".specimen-card");
         if (!card || !grid.contains(card)) return;
@@ -180,6 +184,20 @@ async function showDetail(path, idx = -1) {
 
     const hasPrev = idx > 0;
     const hasNext = idx >= 0 && idx < lastPageItems.length - 1;
+    const curStem = String(d.name || "").replace(/\.png$/i, "");
+    const renameSuggestions = [];
+    const seenSug = new Set();
+    if (d.inferred_name) {
+      seenSug.add(d.inferred_name.toLowerCase());
+      renameSuggestions.push({ label: d.inferred_name, primary: true });
+    }
+    for (const c of d.inferred_candidates || []) {
+      if (renameSuggestions.length >= 5) break;
+      const lbl = String(c.label || "").trim();
+      if (!lbl || seenSug.has(lbl.toLowerCase())) continue;
+      seenSug.add(lbl.toLowerCase());
+      renameSuggestions.push({ label: lbl, primary: false });
+    }
 
     const drToken = openDrawer(`
       <div class="drawer-head">
@@ -228,6 +246,19 @@ async function showDetail(path, idx = -1) {
                       <span>${escHtml(t("gallery.write_to_card"))}</span>
                     </label>`
                 }
+              </div>
+              <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--pe-rule)">
+                <div class="item-sub" style="margin-bottom:5px;font-weight:600;color:var(--pe-ink)">${escHtml(t("gallery.rename_file"))}</div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                  <input id="dr-rename-inp" value="${escHtml(curStem)}" placeholder="${escHtml(t("gallery.rename_placeholder"))}" style="flex:1;min-width:150px" />
+                  <span class="mono-num item-sub" style="flex-shrink:0">.png</span>
+                  <button class="btn-secondary btn-sm" id="dr-rename-save" type="button">${icon("edit", "ico-sm")} ${escHtml(t("gallery.rename_save"))}</button>
+                </div>
+                ${renameSuggestions.length ? `
+                  <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:6px">
+                    <span class="item-sub" style="font-size:11px">${escHtml(t("gallery.rename_suggestions"))}</span>
+                    ${renameSuggestions.map((sg) => `<button type="button" class="btn-ghost btn-sm dr-ren-chip" data-label="${escHtml(sg.label)}" style="padding:2px 8px;font-size:11.5px;${sg.primary ? "border-color:var(--pe-indigo);color:var(--pe-indigo)" : ""}">${escHtml(sg.label)}</button>`).join("")}
+                  </div>` : ""}
               </div>
             </div>
 
@@ -286,6 +317,39 @@ async function showDetail(path, idx = -1) {
         navigateToMissing(b.dataset.guid);
       };
     });
+    document.querySelectorAll(".dr-ren-chip").forEach((chip) => {
+      chip.onclick = () => {
+        const inp = document.getElementById("dr-rename-inp");
+        if (inp) { inp.value = chip.dataset.label; inp.focus(); }
+      };
+    });
+    const saveRenameBtn = document.getElementById("dr-rename-save");
+    if (saveRenameBtn) {
+      saveRenameBtn.onclick = async () => {
+        const rawStem = (document.getElementById("dr-rename-inp")?.value || "").trim();
+        if (!rawStem) { toast(t("gallery.rename_empty"), "err"); return; }
+        saveRenameBtn.disabled = true;
+        try {
+          const res = await api("/api/cards/rename", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: d.path, new_name: `${rawStem}.png` }),
+          });
+          if (idx >= 0 && lastPageItems[idx]) {
+            lastPageItems[idx].path = res.new_path;
+            lastPageItems[idx].name = res.new_name;
+          }
+          toast(t("gallery.rename_ok", { name: res.new_name }), "ok");
+          if (isViewActive("gallery", epoch)) {
+            if (typeof activeGalleryRefresh === "function") activeGalleryRefresh().catch(() => {});
+            if (isDrawerActive(drToken)) showDetail(res.new_path, idx);
+          }
+        } catch (err) {
+          toast(t("gallery.rename_fail", { msg: err.message }), "err");
+          saveRenameBtn.disabled = false;
+        }
+      };
+    }
     const saveAuthBtn = document.getElementById("dr-author-save");
     if (saveAuthBtn) {
       saveAuthBtn.onclick = async () => {

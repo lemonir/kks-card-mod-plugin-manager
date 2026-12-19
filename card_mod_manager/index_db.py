@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import RUNTIME_DIR
+from .coord_renamer import build_coord_mod_freq, infer_coord_name, is_meaningful_coord_name
 from .parsers import inspect_card, inspect_zipmod, resolve_author_folder, write_card_author_data
 from .safety import ToolError, backup_file, content_hash, is_subpath, make_backup_session, safe_move, safe_target
 
 ProgressCB = Callable[[int, int, str], None]
-MODS_SCHEMA_VERSION = "2"
+MODS_SCHEMA_VERSION = "3"
 SCENE_PARSER_VERSION = "2"
 
 
@@ -37,12 +38,21 @@ CREATE TABLE IF NOT EXISTS mods (
     author TEXT NOT NULL DEFAULT '',
     game TEXT NOT NULL DEFAULT '',
     kks_loadable INTEGER NOT NULL DEFAULT 1,
+    unity_version TEXT NOT NULL DEFAULT '',
     content_hash TEXT NOT NULL DEFAULT '',
     scope TEXT NOT NULL DEFAULT 'global',
     parse_error TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_mods_guid_lower ON mods(guid_lower);
 CREATE INDEX IF NOT EXISTS idx_mods_size ON mods(size);
+
+CREATE TABLE IF NOT EXISTS mod_shaders (
+    mod_path TEXT NOT NULL,
+    shader_name TEXT NOT NULL,
+    shader_lower TEXT NOT NULL,
+    PRIMARY KEY (mod_path, shader_lower)
+);
+CREATE INDEX IF NOT EXISTS idx_mod_shaders_lower ON mod_shaders(shader_lower);
 
 CREATE TABLE IF NOT EXISTS cards (
     path TEXT PRIMARY KEY,
@@ -167,9 +177,22 @@ class IndexDB:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(mods)")}
             if "kks_loadable" not in cols:
                 conn.execute("ALTER TABLE mods ADD COLUMN kks_loadable INTEGER NOT NULL DEFAULT 1")
+            if "unity_version" not in cols:
+                conn.execute("ALTER TABLE mods ADD COLUMN unity_version TEXT NOT NULL DEFAULT ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_kks ON mods(kks_loadable)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_guid_active ON mods(guid_lower, kks_loadable, parse_error)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mods_active_guid ON mods(kks_loadable, parse_error, guid_lower)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS mod_shaders (
+                    mod_path TEXT NOT NULL,
+                    shader_name TEXT NOT NULL,
+                    shader_lower TEXT NOT NULL,
+                    PRIMARY KEY (mod_path, shader_lower)
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_mod_shaders_lower ON mod_shaders(shader_lower)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_type_mtime ON cards(card_type, mtime_ns DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_cards_type_folder_mtime ON cards(card_type, folder_name, mtime_ns DESC)")
             conn.commit()
@@ -264,40 +287,55 @@ class IndexDB:
         chunk_size = 256
         if removed:
             with self._lock, self._connect() as conn:
-                conn.executemany("DELETE FROM mods WHERE path=?", [(p,) for p in removed])
+                rm_params = [(p,) for p in removed]
+                conn.executemany("DELETE FROM mods WHERE path=?", rm_params)
+                conn.executemany("DELETE FROM mod_shaders WHERE mod_path=?", rm_params)
                 conn.commit()
 
         if changed:
-            def _parse_one(item: tuple[str, int, int]) -> tuple[Any, ...]:
+            def _parse_one(item: tuple[str, int, int]) -> tuple[tuple[Any, ...], list[tuple[str, str, str]]]:
                 rp, sz, mt = item
                 p = Path(rp)
                 info = inspect_zipmod(p, cfg, verify_zip=False)
                 scope = "library" if (lib_target and is_subpath(p, lib_target)) else "global"
-                return (
+                shader_rows: list[tuple[str, str, str]] = []
+                for sname in info.get("shaders") or []:
+                    s_clean = str(sname or "").strip()
+                    if s_clean:
+                        shader_rows.append((rp, s_clean, s_clean.lower()))
+                mod_row = (
                     rp, p.name, sz, mt,
                     info["guid"], info["guid_lower"], info["version"], info["mod_name"],
                     info["author"], info["game"], 1 if info.get("kks_loadable", True) else 0,
-                    "", scope, info["parse_error"] or "",
+                    info.get("unity_version") or "", "", scope, info["parse_error"] or "",
                 )
+                return mod_row, shader_rows
 
             upsert_sql = """
                 INSERT INTO mods(path, name, size, mtime_ns, guid, guid_lower, version,
-                                 mod_name, author, game, kks_loadable, content_hash, scope, parse_error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 mod_name, author, game, kks_loadable, unity_version,
+                                 content_hash, scope, parse_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                     name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
                     guid=excluded.guid, guid_lower=excluded.guid_lower, version=excluded.version,
                     mod_name=excluded.mod_name, author=excluded.author, game=excluded.game,
-                    kks_loadable=excluded.kks_loadable, content_hash=excluded.content_hash,
-                    scope=excluded.scope, parse_error=excluded.parse_error
+                    kks_loadable=excluded.kks_loadable, unity_version=excluded.unity_version,
+                    content_hash=excluded.content_hash, scope=excluded.scope,
+                    parse_error=excluded.parse_error
             """
             done_cnt = 0
             with ThreadPoolExecutor(max_workers=3) as ex:
                 for start in range(0, total, chunk_size):
                     batch = changed[start : start + chunk_size]
                     parsed_chunk: list[tuple[Any, ...]] = []
-                    for row in ex.map(_parse_one, batch):
-                        parsed_chunk.append(row)
+                    del_shader_paths: list[tuple[str]] = []
+                    shader_chunk: list[tuple[str, str, str]] = []
+                    for mod_row, shader_rows in ex.map(_parse_one, batch):
+                        parsed_chunk.append(mod_row)
+                        del_shader_paths.append((mod_row[0],))
+                        if shader_rows:
+                            shader_chunk.extend(shader_rows)
                         done_cnt += 1
                         if done_cnt % 20 == 0:
                             time.sleep(0)
@@ -306,6 +344,12 @@ class IndexDB:
                     if parsed_chunk:
                         with self._lock, self._connect() as conn:
                             conn.executemany(upsert_sql, parsed_chunk)
+                            conn.executemany("DELETE FROM mod_shaders WHERE mod_path=?", del_shader_paths)
+                            if shader_chunk:
+                                conn.executemany(
+                                    "INSERT OR REPLACE INTO mod_shaders(mod_path, shader_name, shader_lower) VALUES (?, ?, ?)",
+                                    shader_chunk,
+                                )
                             conn.commit()
                         updated_total += len(parsed_chunk)
 
@@ -455,22 +499,35 @@ class IndexDB:
             conn.execute(
                 """
                 INSERT INTO mods(path, name, size, mtime_ns, guid, guid_lower, version,
-                                 mod_name, author, game, kks_loadable, content_hash, scope, parse_error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 mod_name, author, game, kks_loadable, unity_version,
+                                 content_hash, scope, parse_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                     name=excluded.name, size=excluded.size, mtime_ns=excluded.mtime_ns,
                     guid=excluded.guid, guid_lower=excluded.guid_lower, version=excluded.version,
                     mod_name=excluded.mod_name, author=excluded.author, game=excluded.game,
-                    kks_loadable=excluded.kks_loadable, content_hash=excluded.content_hash,
-                    scope=excluded.scope, parse_error=excluded.parse_error
+                    kks_loadable=excluded.kks_loadable, unity_version=excluded.unity_version,
+                    content_hash=excluded.content_hash, scope=excluded.scope,
+                    parse_error=excluded.parse_error
                 """,
                 (
                     rp, path.name, st.st_size, st.st_mtime_ns,
                     info["guid"], info["guid_lower"], info["version"], info["mod_name"],
                     info["author"], info["game"], 1 if info.get("kks_loadable", True) else 0,
-                    "", scope, info["parse_error"] or "",
+                    info.get("unity_version") or "", "", scope, info["parse_error"] or "",
                 ),
             )
+            conn.execute("DELETE FROM mod_shaders WHERE mod_path=?", (rp,))
+            shader_rows = [
+                (rp, str(sn).strip(), str(sn).strip().lower())
+                for sn in (info.get("shaders") or [])
+                if str(sn or "").strip()
+            ]
+            if shader_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO mod_shaders(mod_path, shader_name, shader_lower) VALUES (?, ?, ?)",
+                    shader_rows,
+                )
             conn.commit()
         self._bump_write_seq()
 
@@ -478,8 +535,68 @@ class IndexDB:
         rp = str(Path(path).resolve()) if Path(path).exists() else str(path)
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM mods WHERE path=? OR path=?", (str(path), rp))
+            conn.execute("DELETE FROM mod_shaders WHERE mod_path=? OR mod_path=?", (str(path), rp))
             conn.commit()
         self._bump_write_seq()
+
+    def lookup_mods_by_shaders(
+        self,
+        shader_names: list[str],
+        exclude_guid_lower: str = "",
+    ) -> dict[str, list[dict[str, Any]]]:
+        """按 shader 名（忽略大小写）查询活跃库内已注册同名着色器的 zipmod，可排除同 GUID。"""
+        lowers = sorted({str(s or "").strip().lower() for s in shader_names if str(s or "").strip()})
+        if not lowers:
+            return {}
+        ex_gl = (exclude_guid_lower or "").strip().lower()
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._connect() as conn:
+            for i in range(0, len(lowers), 400):
+                chunk = lowers[i : i + 400]
+                ph = ",".join("?" for _ in chunk)
+                sql = f"""
+                    SELECT ms.shader_lower, ms.shader_name,
+                           m.path, m.name, m.guid, m.guid_lower, m.version, m.unity_version, m.game
+                    FROM mod_shaders ms
+                    JOIN mods m ON m.path = ms.mod_path
+                    WHERE ms.shader_lower IN ({ph})
+                      AND m.kks_loadable = 1
+                      AND m.parse_error = ''
+                """
+                params: list[Any] = list(chunk)
+                if ex_gl:
+                    sql += " AND m.guid_lower != ?"
+                    params.append(ex_gl)
+                for r in conn.execute(sql, params):
+                    out.setdefault(r["shader_lower"], []).append(
+                        {
+                            "path": r["path"],
+                            "name": r["name"],
+                            "guid": r["guid"],
+                            "guid_lower": r["guid_lower"],
+                            "version": r["version"],
+                            "unity_version": r["unity_version"],
+                            "game": r["game"],
+                            "shader_name": r["shader_name"],
+                        }
+                    )
+        return out
+
+    def list_active_mod_shaders(self) -> list[dict[str, Any]]:
+        """返回所有活跃 zipmod 的着色器声明映射，供着色器冲突扫描使用。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT ms.mod_path, ms.shader_name, ms.shader_lower,
+                       m.name, m.size, m.mtime_ns, m.guid, m.guid_lower,
+                       m.version, m.mod_name, m.author, m.game, m.kks_loadable,
+                       m.unity_version, m.parse_error
+                FROM mod_shaders ms
+                JOIN mods m ON m.path = ms.mod_path
+                WHERE m.kks_loadable = 1 AND m.parse_error = ''
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def list_mod_filename_guids(self) -> list[tuple[str, str]]:
         """返回已索引 zipmod 的 (文件名, GUID) 列表，供下载前去误匹配使用。"""
@@ -537,6 +654,28 @@ class IndexDB:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM cards WHERE path=? OR path=?", (str(path), rp))
             conn.execute("DELETE FROM card_deps WHERE card_path=? OR card_path=?", (str(path), rp))
+            conn.commit()
+        self._bump_write_seq()
+
+    def rename_card_path(self, old_path: Path | str, new_path: Path | str) -> None:
+        old_s = str(old_path)
+        old_rp = str(Path(old_path).resolve())
+        new_p = Path(new_path)
+        new_rp = str(new_p.resolve())
+        new_name = new_p.name
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE cards SET path=?, name=? WHERE path=? OR path=?",
+                (new_rp, new_name, old_s, old_rp),
+            )
+            conn.execute(
+                "UPDATE card_deps SET card_path=? WHERE card_path=? OR card_path=?",
+                (new_rp, old_s, old_rp),
+            )
+            conn.execute(
+                "UPDATE manual_authors SET card_key=? WHERE card_key=? OR card_key=?",
+                (new_rp, old_s, old_rp),
+            )
             conn.commit()
         self._bump_write_seq()
 
@@ -832,8 +971,19 @@ class IndexDB:
             params.append(author)
         if q:
             like = f"%{q.strip()}%"
-            where.append("(c.name LIKE ? OR c.display_name LIKE ? OR c.author LIKE ? OR c.folder_name LIKE ?)")
-            params.extend([like, like, like, like])
+            if card_type == "coordinate":
+                where.append(
+                    "(c.name LIKE ? OR c.display_name LIKE ? OR c.author LIKE ? OR c.folder_name LIKE ? "
+                    "OR EXISTS ("
+                    "    SELECT 1 FROM card_deps cd "
+                    "    JOIN mods m ON m.guid_lower = cd.mod_guid_lower "
+                    "    WHERE cd.card_path = c.path AND (m.mod_name LIKE ? OR m.name LIKE ?)"
+                    "))"
+                )
+                params.extend([like, like, like, like, like, like])
+            else:
+                where.append("(c.name LIKE ? OR c.display_name LIKE ? OR c.author LIKE ? OR c.folder_name LIKE ?)")
+                params.extend([like, like, like, like])
 
         order_map = {
             "mtime_desc": "c.mtime_ns DESC",
@@ -925,6 +1075,46 @@ class IndexDB:
                 total = len(all_rows)
                 rows = all_rows[offset : offset + page_size]
 
+            if card_type == "coordinate" and rows:
+                need_infer = [r for r in rows if not is_meaningful_coord_name(r.get("display_name"))]
+                if need_infer:
+                    mod_freq = build_coord_mod_freq(conn)
+                    npaths = [r["path"] for r in need_infer]
+                    ph = ",".join("?" for _ in npaths)
+                    deps_by_c: dict[str, list[str]] = {}
+                    need_gls: set[str] = set()
+                    for dr in conn.execute(
+                        f"SELECT card_path, mod_guid_lower FROM card_deps WHERE card_path IN ({ph}) AND mod_guid_lower != ''",
+                        npaths,
+                    ).fetchall():
+                        deps_by_c.setdefault(dr[0], []).append(dr[1])
+                        need_gls.add(dr[1])
+                    mods_map: dict[str, dict[str, Any]] = {}
+                    gl_list = list(need_gls)
+                    for i in range(0, len(gl_list), 800):
+                        chunk = gl_list[i : i + 800]
+                        mph = ",".join("?" for _ in chunk)
+                        for mr in conn.execute(
+                            f"SELECT guid, guid_lower, mod_name, name, author, kks_loadable FROM mods WHERE guid_lower IN ({mph})",
+                            chunk,
+                        ).fetchall():
+                            md = dict(mr)
+                            prev = mods_map.get(md["guid_lower"])
+                            if prev is None or (prev.get("kks_loadable") != 1 and md.get("kks_loadable") == 1):
+                                mods_map[md["guid_lower"]] = md
+                    for r in need_infer:
+                        dgls = deps_by_c.get(r["path"], [])
+                        rmods = [mods_map[gl] for gl in dgls if gl in mods_map]
+                        inf = infer_coord_name(r, rmods, len(dgls), mod_freq)
+                        r["inferred_name"] = inf["suggested_name"]
+                        r["inferred_tier"] = inf["tier"]
+                        r["effective_name"] = inf["suggested_name"] or r.get("display_name") or r.get("name")
+                for r in rows:
+                    if "effective_name" not in r:
+                        r["inferred_name"] = ""
+                        r["inferred_tier"] = "internal"
+                        r["effective_name"] = r.get("display_name") or r.get("name")
+
         return {"total": total, "page": page, "page_size": page_size, "items": rows, "authors": authors}
 
     def get_card_detail(self, card_path: str) -> dict[str, Any] | None:
@@ -941,10 +1131,21 @@ class IndexDB:
             if gl_list:
                 ph = ",".join("?" for _ in gl_list)
                 for mr in conn.execute(
-                    f"SELECT path, name, game, kks_loadable, parse_error, guid_lower FROM mods WHERE guid_lower IN ({ph})",
+                    f"SELECT path, name, mod_name, author, guid, game, kks_loadable, parse_error, guid_lower FROM mods WHERE guid_lower IN ({ph})",
                     gl_list,
                 ):
                     mods_by_gl.setdefault(mr["guid_lower"], []).append(dict(mr))
+            coord_inf: dict[str, Any] | None = None
+            if card["card_type"] == "coordinate":
+                mod_freq = build_coord_mod_freq(conn)
+                resolved_list: list[dict[str, Any]] = []
+                for gl in gl_list:
+                    cands = mods_by_gl.get(gl) or []
+                    if not cands:
+                        continue
+                    best = next((m for m in cands if m["kks_loadable"] == 1 and not m["parse_error"]), cands[0])
+                    resolved_list.append(best)
+                coord_inf = infer_coord_name(dict(card), resolved_list, len(gl_list), mod_freq)
 
         deps_out: list[dict[str, Any]] = []
         for dr in dep_rows:
@@ -976,6 +1177,10 @@ class IndexDB:
         deps_out.sort(key=lambda d: (status_rank.get(d["status"], 9), d["guid"].lower()))
         out = dict(card)
         out["deps"] = deps_out
+        if coord_inf is not None:
+            out["inferred_name"] = coord_inf["suggested_name"]
+            out["inferred_tier"] = coord_inf["tier"]
+            out["inferred_candidates"] = coord_inf["candidates"]
         return out
 
     def query_missing_mods(

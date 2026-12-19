@@ -29,6 +29,16 @@ let ddFilter = "all";
 let ddQuery = "";
 let ddSelections = [];
 
+let crPlan = null;
+let crIncludeAuthor = false;
+let crOnlyGeneric = true;
+let crFolder = "";
+let crTierFilter = "all";
+let crQuery = "";
+let crPage = 1;
+const CR_PAGE_SIZE = 40;
+let crEdited = new Map();
+
 function formatVersion(v) {
   const clean = String(v || "").trim().replace(/^[vVrR]+/, "");
   return clean ? `v${clean}` : "";
@@ -75,6 +85,7 @@ export function renderOrganizeView(container) {
     <div class="ed-tabs">
       <button class="ed-tab ${tab === "organize" ? "active" : ""}" data-tab="organize" type="button">${icon("folder", "ico-sm")} ${escHtml(t("organize.tab_organize"))}</button>
       <button class="ed-tab ${tab === "dedup" ? "active" : ""}" data-tab="dedup" type="button">${icon("layers", "ico-sm")} ${escHtml(t("organize.tab_dedup"))}</button>
+      <button class="ed-tab ${tab === "rename" ? "active" : ""}" data-tab="rename" type="button">${icon("edit", "ico-sm")} ${escHtml(t("organize.tab_rename"))}</button>
     </div>
     <div id="org-body"></div>
   `;
@@ -84,7 +95,8 @@ export function renderOrganizeView(container) {
 
   const body = document.getElementById("org-body");
   if (tab === "organize") renderOrganizeTab(body, pc);
-  else renderDedupTab(body);
+  else if (tab === "dedup") renderDedupTab(body);
+  else renderCoordRenameTab(body);
 }
 
 function renderOrganizeTab(body, pc) {
@@ -669,6 +681,7 @@ function renderDedupTab(body) {
         <select id="dd-strategy">
           <option value="content_hash" ${ddStrategy === "content_hash" ? "selected" : ""}>${escHtml(t("dedup.strat_hash"))}</option>
           <option value="guid_conflict" ${ddStrategy === "guid_conflict" ? "selected" : ""}>${escHtml(t("dedup.strat_guid"))}</option>
+          <option value="shader_conflict" ${ddStrategy === "shader_conflict" ? "selected" : ""}>${escHtml(t("dedup.strat_shader"))}</option>
         </select>
         <button class="btn-secondary" id="dd-preview" type="button">${icon("search", "ico-sm")} ${escHtml(t("dedup.scan_btn"))}</button>
         <button class="btn-danger" id="dd-apply" type="button" style="margin-left:auto" disabled>${icon("trash", "ico-sm")} ${escHtml(t("dedup.apply_btn", { count: 0 }))}</button>
@@ -853,6 +866,9 @@ function renderDedupTab(body) {
                 ${it.recommended_keep ? `<span class="badge b-cyan">${escHtml(t("dedup.rec_badge"))}${it.recommend_reason ? ` · ${escHtml(it.recommend_reason)}` : ""}</span>` : ""}
                 ${it.valid === false ? `<span class="badge b-red">${escHtml(t("dedup.bad_pkg"))}</span>` : ""}
                 <span style="word-break:break-all">${escHtml(it.path)}</span>
+                ${g.kind === "shader_conflict" ? `<span class="badge b-muted mono-num">${escHtml(it.guid || "?")}</span>` : ""}
+                ${g.kind === "shader_conflict" && it.unity_version ? `<span class="badge ${it.unity_version.startsWith("2019.") ? "b-green" : "b-amber"} mono-num">Unity ${escHtml(it.unity_version)}</span>` : ""}
+                ${g.kind === "shader_conflict" && it.shader_count ? `<span class="badge b-indigo mono-num">${escHtml(t("dedup.shader_count", { count: it.shader_count }))}</span>` : ""}
                 <span class="dd-meta-row">${escHtml(formatItemMeta(it))}</span>
               </label>
             `;
@@ -1110,4 +1126,369 @@ function renderDedupTab(body) {
   };
 
   if (dedupPlan) renderDedupList();
+}
+
+function renderCoordRenameTab(body) {
+  body.innerHTML = `
+    <div class="editorial-panel" style="margin-bottom:14px">
+      <div class="toolbar" style="margin-bottom:10px;flex-wrap:wrap">
+        <button class="btn-primary" id="cr-scan" type="button">${icon("search", "ico-sm")} ${escHtml(t("rename.scan_btn"))}</button>
+        <select id="cr-folder" style="min-width:170px;max-width:300px">
+          <option value="">${escHtml(t("rename.all_folders"))}</option>
+        </select>
+        <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="cr-only-generic" ${crOnlyGeneric ? "checked" : ""} />
+          <span>${escHtml(t("rename.only_generic"))}</span>
+        </label>
+        <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="cr-author-prefix" ${crIncludeAuthor ? "checked" : ""} />
+          <span>${escHtml(t("rename.include_author"))}</span>
+        </label>
+        <span class="badge b-green" style="margin-left:auto">${icon("shield", "ico-sm")} ${escHtml(t("rename.lossless_badge"))}</span>
+      </div>
+      <div class="item-sub">${escHtml(t("rename.desc"))}</div>
+    </div>
+    <div id="cr-undo-bar"></div>
+    <div id="cr-results"></div>
+  `;
+
+  const scanBtn = document.getElementById("cr-scan");
+  const folderSel = document.getElementById("cr-folder");
+  const onlyGenChk = document.getElementById("cr-only-generic");
+  const authorChk = document.getElementById("cr-author-prefix");
+
+  function getEntry(it) {
+    if (!crEdited.has(it.path)) {
+      crEdited.set(it.path, { selected: Boolean(it.selected), stem: it.suggested_stem || "" });
+    }
+    return crEdited.get(it.path);
+  }
+
+  function countSelected() {
+    let n = 0;
+    for (const it of crPlan?.items || []) {
+      const e = getEntry(it);
+      if (e.selected && (e.stem || "").trim()) n++;
+    }
+    return n;
+  }
+
+  let crReqSeq = 0;
+
+  async function runPreview(preservePage = 1) {
+    const { epoch } = getViewSession();
+    const reqId = ++crReqSeq;
+    const prevFolder = crFolder;
+    scanBtn.disabled = true;
+    try {
+      const res = await api("/api/coord-rename/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          include_author: crIncludeAuthor,
+          only_generic: crOnlyGeneric,
+          folder: crFolder,
+        }),
+      });
+      if (!isViewActive("organize", epoch) || tab !== "rename" || reqId !== crReqSeq) return;
+      crPlan = res;
+      crEdited = new Map();
+      (res.items || []).forEach((it) => {
+        crEdited.set(it.path, { selected: Boolean(it.selected), stem: it.suggested_stem || "" });
+      });
+      crPage = Math.max(1, preservePage);
+      renderFolders();
+      renderUndoBar();
+      renderResults();
+    } catch (e) {
+      if (reqId === crReqSeq) {
+        crFolder = prevFolder;
+        if (folderSel.isConnected) renderFolders();
+        toast(t("rename.scan_fail", { msg: e.message }), "err");
+      }
+    } finally {
+      if (reqId === crReqSeq && scanBtn.isConnected) scanBtn.disabled = false;
+    }
+  }
+
+  const folderLabel = (f) => (f === "." ? t("rename.root_folder") : f);
+
+  function renderFolders() {
+    const folders = crPlan?.folders || [];
+    const hasCurrent = !crFolder || folders.some((f) => f.name === crFolder);
+    const extraOpt = !hasCurrent
+      ? `<option value="${escHtml(crFolder)}" selected>${escHtml(folderLabel(crFolder))} (0)</option>`
+      : "";
+    folderSel.innerHTML = `<option value="">${escHtml(t("rename.all_folders"))}</option>` +
+      folders.map((f) => `<option value="${escHtml(f.name)}" ${f.name === crFolder ? "selected" : ""}>${escHtml(folderLabel(f.name))} (${f.count})</option>`).join("") +
+      extraOpt;
+  }
+
+  function renderUndoBar() {
+    const box = document.getElementById("cr-undo-bar");
+    if (!box) return;
+    const u = crPlan?.last_undo;
+    if (!u) { box.innerHTML = ""; return; }
+    box.innerHTML = `
+      <div class="editorial-panel" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13px">${escHtml(t("rename.undo_available"))}</strong>
+          <span class="item-sub" style="margin-left:8px">${escHtml(u.summary)} · ${escHtml(u.created_at || u.session_name)}</span>
+        </div>
+        <button class="btn-secondary btn-sm" id="cr-undo" type="button">${icon("restore", "ico-sm")} ${escHtml(t("rename.undo_btn"))}</button>
+      </div>
+    `;
+    document.getElementById("cr-undo").onclick = () => {
+      openModal(`
+        <h3 style="margin-top:0">${escHtml(t("rename.undo_confirm_title"))}</h3>
+        <p>${escHtml(t("rename.undo_confirm_desc", { summary: u.summary, session: u.session_name }))}</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+          <button class="btn-ghost" id="cr-u-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+          <button class="btn-primary" id="cr-u-ok" type="button">${escHtml(t("rename.undo_btn"))}</button>
+        </div>
+      `);
+      document.getElementById("cr-u-cancel").onclick = closeModal;
+      document.getElementById("cr-u-ok").onclick = async () => {
+        closeModal();
+        try {
+          const res = await api("/api/coord-rename/undo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ session_name: u.session_name }),
+          });
+          toast(t("rename.undo_done", { restored: res.restored, skipped: res.skipped }), "ok");
+          await runPreview(1);
+        } catch (e) {
+          toast(t("rename.undo_fail", { msg: e.message }), "err");
+        }
+      };
+    };
+  }
+
+  function renderResults() {
+    const box = document.getElementById("cr-results");
+    if (!box) return;
+    if (!crPlan) {
+      box.innerHTML = `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted);padding:32px">${escHtml(t("rename.empty_prompt"))}</div>`;
+      return;
+    }
+
+    const s = crPlan.summary || {};
+    const ql = crQuery.trim().toLowerCase();
+    const filtered = (crPlan.items || []).filter((it) => {
+      if (crTierFilter === "mix" && it.tier !== "mix" && it.tier !== "unknown") return false;
+      if (crTierFilter !== "all" && crTierFilter !== "mix" && it.tier !== crTierFilter) return false;
+      if (ql) {
+        const e = getEntry(it);
+        const hay = `${it.name} ${it.display_name} ${it.folder_name} ${folderLabel(it.folder_name)} ${e.stem} ${(it.candidates || []).map((c) => `${c.label} ${c.mod_name} ${c.filename}`).join(" ")}`.toLowerCase();
+        if (!hay.includes(ql)) return false;
+      }
+      return true;
+    });
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / CR_PAGE_SIZE));
+    if (crPage > totalPages) crPage = totalPages;
+    const pageItems = filtered.slice((crPage - 1) * CR_PAGE_SIZE, crPage * CR_PAGE_SIZE);
+    const selCount = countSelected();
+
+    const tierBadge = (tier, srcLabel) => {
+      if (tier === "internal") return ["b-green", t("rename.tier_internal")];
+      if (tier === "mod") return ["b-indigo", srcLabel === "mod_single" ? t("rename.tier_mod_single") : t("rename.tier_mod_primary")];
+      if (tier === "mix") return ["b-amber", t("rename.tier_mix")];
+      return ["b-muted", t("rename.tier_unknown")];
+    };
+
+    box.innerHTML = `
+      <div class="editorial-panel" style="margin-bottom:12px">
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+          <button class="btn-ghost btn-sm ${crTierFilter === "all" ? "is-active" : ""}" data-crf="all" type="button">${escHtml(t("rename.filter_all", { count: s.total || 0 }))}</button>
+          <button class="btn-ghost btn-sm ${crTierFilter === "internal" ? "is-active" : ""}" data-crf="internal" type="button">${escHtml(t("rename.filter_internal", { count: s.internal || 0 }))}</button>
+          <button class="btn-ghost btn-sm ${crTierFilter === "mod" ? "is-active" : ""}" data-crf="mod" type="button">${escHtml(t("rename.filter_mod", { count: s.mod || 0 }))}</button>
+          <button class="btn-ghost btn-sm ${crTierFilter === "mix" ? "is-active" : ""}" data-crf="mix" type="button">${escHtml(t("rename.filter_mix", { count: (s.mix || 0) + (s.unknown || 0) }))}</button>
+          <input id="cr-search" placeholder="${escHtml(t("rename.search_placeholder"))}" value="${escHtml(crQuery)}" style="width:210px;margin-left:auto" />
+        </div>
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+          <button class="btn-ghost btn-sm" id="cr-sel-high" type="button">${escHtml(t("rename.select_high"))}</button>
+          <button class="btn-ghost btn-sm" id="cr-sel-none" type="button">${escHtml(t("rename.select_none"))}</button>
+          <button class="btn-primary" id="cr-apply" type="button" style="margin-left:auto" ${selCount ? "" : "disabled"}>${icon("check", "ico-sm")} ${escHtml(t("rename.apply_btn", { count: selCount }))}</button>
+        </div>
+      </div>
+
+      <div id="cr-list" style="display:flex;flex-direction:column;gap:8px">
+        ${pageItems.length ? pageItems.map((it) => {
+          const e = getEntry(it);
+          const [bcls, btxt] = tierBadge(it.tier, it.source_label);
+          const chips = (it.candidates || []).slice(0, 5).map((c) => `
+            <button type="button" class="btn-ghost btn-sm cr-chip" data-path="${escHtml(it.path)}" data-label="${escHtml(c.label)}" title="${escHtml(c.filename || c.mod_name)}" style="padding:2px 8px;font-size:11.5px;${c.is_common ? "opacity:0.65" : ""}">${escHtml(c.label)}</button>
+          `).join("");
+          return `
+            <div class="editorial-panel" style="padding:10px 12px;display:flex;gap:12px;align-items:center">
+              <input type="checkbox" class="cr-chk" data-path="${escHtml(it.path)}" ${e.selected ? "checked" : ""} />
+              <img class="import-thumb is-zoomable cr-zoom" loading="lazy" decoding="async" data-path="${escHtml(it.path)}" data-title="${escHtml(e.stem || it.name)}" data-sub="${escHtml(folderLabel(it.folder_name))}" src="/api/thumb?path=${encodeURIComponent(it.path)}&w=160" style="width:56px;height:74px;object-fit:cover;flex-shrink:0;cursor:pointer" />
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="mono-num" style="font-size:12px;color:var(--pe-ink-muted);word-break:break-all">${escHtml(it.name)}</span>
+                  <span class="badge b-muted">${escHtml(folderLabel(it.folder_name))}</span>
+                  <span class="badge ${bcls}">${escHtml(btxt)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <span class="item-sub" style="flex-shrink:0">→</span>
+                  <input class="cr-name-inp" data-path="${escHtml(it.path)}" value="${escHtml(e.stem)}" placeholder="${escHtml(t("rename.input_placeholder"))}" style="flex:1;min-width:160px;font-size:13px" />
+                  <span class="mono-num item-sub" style="flex-shrink:0">.png</span>
+                </div>
+                ${chips ? `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap"><span class="item-sub" style="font-size:11px">${escHtml(t("rename.candidates_label"))}</span>${chips}</div>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="editorial-panel" style="text-align:center;color:var(--pe-ink-muted);padding:24px">${escHtml(t("rename.no_matches"))}</div>`}
+      </div>
+
+      <div class="toolbar" style="margin-top:14px;justify-content:center;gap:10px">
+        <button class="btn-ghost btn-sm" id="cr-prev" type="button" ${crPage <= 1 ? "disabled" : ""}>${escHtml(t("common.prev_page"))}</button>
+        <span class="item-sub mono-num">${escHtml(t("common.page_of", { page: crPage, total: totalPages }))}</span>
+        <button class="btn-ghost btn-sm" id="cr-next" type="button" ${crPage >= totalPages ? "disabled" : ""}>${escHtml(t("common.next_page"))}</button>
+      </div>
+    `;
+
+    function refreshApplyBtn() {
+      const btn = document.getElementById("cr-apply");
+      if (!btn) return;
+      const n = countSelected();
+      btn.disabled = n === 0;
+      btn.innerHTML = `${icon("check", "ico-sm")} ${escHtml(t("rename.apply_btn", { count: n }))}`;
+    }
+
+    box.querySelectorAll("[data-crf]").forEach((b) => {
+      b.onclick = () => { crTierFilter = b.dataset.crf; crPage = 1; renderResults(); };
+    });
+    const searchEl = document.getElementById("cr-search");
+    let stimer = null;
+    if (searchEl) {
+      searchEl.oninput = (ev) => {
+        crQuery = ev.target.value;
+        crPage = 1;
+        if (stimer) window.clearTimeout(stimer);
+        stimer = window.setTimeout(() => {
+          const pos = searchEl.selectionStart;
+          renderResults();
+          const nxt = document.getElementById("cr-search");
+          if (nxt) { nxt.focus(); if (pos != null) nxt.setSelectionRange(pos, pos); }
+        }, 180);
+      };
+    }
+    document.getElementById("cr-sel-high").onclick = () => {
+      for (const it of crPlan.items || []) {
+        const e = getEntry(it);
+        const isHigh = it.tier === "internal" || it.tier === "mod";
+        e.selected = isHigh && Boolean((e.stem || "").trim()) && `${e.stem}.png`.toLowerCase() !== it.name.toLowerCase();
+      }
+      renderResults();
+    };
+    document.getElementById("cr-sel-none").onclick = () => {
+      for (const it of crPlan.items || []) {
+        getEntry(it).selected = false;
+      }
+      renderResults();
+    };
+    document.getElementById("cr-prev").onclick = () => { crPage--; renderResults(); };
+    document.getElementById("cr-next").onclick = () => { crPage++; renderResults(); };
+
+    box.querySelectorAll(".cr-chk").forEach((chk) => {
+      chk.onchange = () => {
+        const e = crEdited.get(chk.dataset.path) || { selected: false, stem: "" };
+        e.selected = chk.checked;
+        crEdited.set(chk.dataset.path, e);
+        refreshApplyBtn();
+      };
+    });
+    box.querySelectorAll(".cr-name-inp").forEach((inp) => {
+      inp.oninput = () => {
+        const p = inp.dataset.path;
+        const e = crEdited.get(p) || { selected: false, stem: "" };
+        e.stem = inp.value;
+        if (inp.value.trim()) {
+          e.selected = true;
+          const rowChk = box.querySelector(`.cr-chk[data-path="${CSS.escape(p)}"]`);
+          if (rowChk) rowChk.checked = true;
+        }
+        crEdited.set(p, e);
+        refreshApplyBtn();
+      };
+    });
+    box.querySelectorAll(".cr-chip").forEach((chip) => {
+      chip.onclick = () => {
+        const p = chip.dataset.path;
+        const label = chip.dataset.label;
+        const e = crEdited.get(p) || { selected: false, stem: "" };
+        const curItem = (crPlan.items || []).find((x) => x.path === p);
+        const finalStem = crIncludeAuthor && curItem?.author && !label.toLowerCase().startsWith(`[${curItem.author.toLowerCase()}]`)
+          ? `[${curItem.author}] ${label}`
+          : label;
+        e.stem = finalStem;
+        e.selected = true;
+        crEdited.set(p, e);
+        const rowInp = box.querySelector(`.cr-name-inp[data-path="${CSS.escape(p)}"]`);
+        if (rowInp) rowInp.value = finalStem;
+        const rowChk = box.querySelector(`.cr-chk[data-path="${CSS.escape(p)}"]`);
+        if (rowChk) rowChk.checked = true;
+        refreshApplyBtn();
+      };
+    });
+    box.querySelectorAll(".cr-zoom").forEach((img) => {
+      img.onclick = () => openCardPreviewModal({
+        path: img.dataset.path,
+        title: img.dataset.title,
+        subtitle: img.dataset.sub,
+      });
+    });
+
+    document.getElementById("cr-apply").onclick = () => {
+      const todo = [];
+      for (const it of crPlan.items || []) {
+        const e = getEntry(it);
+        const stem = (e.stem || "").trim();
+        if (e.selected && stem) {
+          todo.push({ path: it.path, new_name: `${stem}.png` });
+        }
+      }
+      if (!todo.length) return;
+      openModal(`
+        <h3 style="margin-top:0">${escHtml(t("rename.confirm_title"))}</h3>
+        <p>${escHtml(t("rename.confirm_desc", { count: todo.length }))}</p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+          <button class="btn-ghost" id="cr-c-cancel" type="button">${escHtml(t("common.cancel"))}</button>
+          <button class="btn-primary" id="cr-c-ok" type="button">${escHtml(t("rename.apply_btn", { count: todo.length }))}</button>
+        </div>
+      `);
+      document.getElementById("cr-c-cancel").onclick = closeModal;
+      document.getElementById("cr-c-ok").onclick = async () => {
+        closeModal();
+        try {
+          const { job_id } = await api("/api/coord-rename/apply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: todo }),
+          });
+          const res = await runJob(job_id);
+          toast(t("rename.done_toast", { count: res.renamed_count, failed: (res.failed || []).length }), res.failed?.length ? "err" : "ok");
+          await runPreview(1);
+        } catch (e) {
+          toast(t("rename.fail_toast", { msg: e.message }), "err");
+        }
+      };
+    };
+  }
+
+  scanBtn.onclick = () => runPreview(1);
+  folderSel.onchange = () => { crFolder = folderSel.value; if (crPlan) runPreview(1); };
+  onlyGenChk.onchange = () => { crOnlyGeneric = onlyGenChk.checked; if (crPlan) runPreview(1); };
+  authorChk.onchange = () => { crIncludeAuthor = authorChk.checked; if (crPlan) runPreview(crPage); };
+
+  if (crPlan) {
+    renderFolders();
+    renderUndoBar();
+    renderResults();
+  } else {
+    renderResults();
+  }
 }

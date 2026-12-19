@@ -490,6 +490,39 @@ def _explain_content_winner(winner_pq: tuple[int, int, int, int], winner_en: int
     return "路径更简洁"
 
 
+def _unity_native_score(unity_version: str) -> int:
+    uv = (unity_version or "").strip()
+    if uv.startswith("2019."):
+        return 2
+    if uv.startswith("2018."):
+        return 1
+    return 0
+
+
+def _explain_shader_winner(keeper: dict[str, Any], runner_up: dict[str, Any]) -> str:
+    if keeper["_q"]["valid"] and not runner_up["_q"]["valid"]:
+        return "压缩包完整无损"
+    if keeper["_enabled"] > runner_up["_enabled"]:
+        return "当前已启用"
+    if keeper["_unity_score"] > runner_up["_unity_score"]:
+        ku = keeper.get("unity_version") or "2019.x"
+        ru = runner_up.get("unity_version") or "旧版/未知"
+        return f"KKS 原生 Unity {ku} 优先（对比 {ru}）"
+    if keeper["_kks"] > runner_up["_kks"]:
+        return "原生兼容 KKS"
+    if keeper["_shader_count"] > runner_up["_shader_count"]:
+        return f"着色器覆盖更全（{keeper['_shader_count']} vs {runner_up['_shader_count']}）"
+    if keeper["_has_ver"] and not runner_up["_has_ver"]:
+        return "包含版本号"
+    if keeper["_vt"] != runner_up["_vt"]:
+        kv = keeper.get("version") or "无"
+        rv = runner_up.get("version") or "无"
+        return f"版本号更高（{kv} vs {rv}）"
+    if keeper["_pq"][0] > runner_up["_pq"][0]:
+        return "位于作者子目录"
+    return "路径更规范"
+
+
 def preview_dedup(
     scope: str,
     strategy: str,
@@ -497,9 +530,179 @@ def preview_dedup(
     db: IndexDB,
     progress_cb: ProgressCB | None = None,
 ) -> dict[str, Any]:
-    """扫描内容重复或 zipmod 同 GUID 冲突，结合版本号与包质量推荐保留项。"""
+    """扫描内容重复、同 GUID 冲突或 MaterialEditor 同名着色器冲突，结合引擎版本与包质量推荐保留项。"""
     pc = cfg["paths"]
     fallback = cfg["authors"].get("fallback_dir", "_未分类")
+
+    if strategy == "shader_conflict":
+        if scope != "mods":
+            raise ToolError("bad_strategy", "着色器冲突检测仅适用于 zipmods")
+        if progress_cb:
+            progress_cb(0, 1, "正在增量同步 zipmod 与着色器索引…")
+        db.sync_mods(cfg)
+        mods_root = Path(pc["mods_root"])
+        rows = db.list_active_mod_shaders()
+
+        by_shader: dict[str, dict[str, str]] = {}
+        mod_meta: dict[str, dict[str, Any]] = {}
+        mod_shader_counts: dict[str, set[str]] = {}
+        for r in rows:
+            mp = r["mod_path"]
+            sl = r["shader_lower"]
+            sn = r["shader_name"]
+            by_shader.setdefault(sl, {})[mp] = sn
+            mod_shader_counts.setdefault(mp, set()).add(sl)
+            if mp not in mod_meta:
+                mod_meta[mp] = {
+                    "path": mp,
+                    "name": r["name"],
+                    "size": r["size"],
+                    "mtime_ns": r["mtime_ns"],
+                    "guid": r["guid"],
+                    "guid_lower": r["guid_lower"],
+                    "version": r["version"],
+                    "mod_name": r["mod_name"],
+                    "author": r["author"],
+                    "game": r["game"],
+                    "kks_loadable": r["kks_loadable"],
+                    "unity_version": r["unity_version"],
+                    "parse_error": r["parse_error"],
+                }
+
+        # 仅保留涉及 >= 2 个不同 mod_path 的同名着色器，避免单包重复声明误报
+        colliding_by_shader = {sl: mp_map for sl, mp_map in by_shader.items() if len(mp_map) >= 2}
+        if not colliding_by_shader:
+            return {"scope": scope, "strategy": strategy, "groups": [], "group_count": 0}
+
+        # 并查集按共享冲突着色器聚类
+        parent: dict[str, str] = {}
+
+        def _find(x: str) -> str:
+            while parent.get(x, x) != x:
+                parent[x] = parent.get(parent[x], parent[x])
+                x = parent[x]
+            return x
+
+        def _union(a: str, b: str) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        for mp_map in colliding_by_shader.values():
+            mps = sorted(mp_map.keys())
+            for mp in mps:
+                parent.setdefault(mp, mp)
+            for mp in mps[1:]:
+                _union(mps[0], mp)
+
+        clusters: dict[str, list[str]] = {}
+        for mp in parent:
+            clusters.setdefault(_find(mp), []).append(mp)
+
+        all_paths = sorted(parent.keys())
+        quality_map: dict[str, dict[str, Any]] = {}
+        if all_paths:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for pstr, qres in ex.map(
+                    lambda p: (p, _inspect_zipmod_quality(p, mod_meta[p].get("parse_error", ""))),
+                    all_paths,
+                ):
+                    quality_map[pstr] = qres
+
+        groups = []
+        for cluster_mps in clusters.values():
+            if len(cluster_mps) < 2:
+                continue
+            cluster_set = set(cluster_mps)
+            shared_names: list[str] = []
+            for sl, mp_map in colliding_by_shader.items():
+                if len(cluster_set & set(mp_map.keys())) >= 2:
+                    shared_names.append(next(iter(mp_map.values())))
+            shared_names.sort(key=str.lower)
+
+            enriched: list[dict[str, Any]] = []
+            for mp in cluster_mps:
+                it = mod_meta[mp]
+                q = quality_map.get(mp) or _inspect_zipmod_quality(mp, it.get("parse_error", ""))
+                vt = _normalized_ver_tuple(it.get("version", ""))
+                has_ver = 1 if vt is not None else 0
+                vt_cmp = vt if vt is not None else ()
+                enabled = 0 if it["name"].lower().endswith(".zipmod_") else 1
+                unity_score = _unity_native_score(it.get("unity_version", ""))
+                kks = _kks_compat_score(it.get("game", ""), mp)
+                shader_count = len(mod_shader_counts.get(mp, ()))
+                pq = _path_quality(mp, fallback, root_dir=mods_root)
+                score = (
+                    1 if q["valid"] else 0,
+                    enabled,
+                    unity_score,
+                    kks,
+                    shader_count,
+                    has_ver,
+                    vt_cmp,
+                    pq[0],
+                    pq[1],
+                    q["zip_mtime"],
+                    pq[2],
+                    it["mtime_ns"],
+                    pq[3],
+                )
+                enriched.append({
+                    **it,
+                    "_q": q,
+                    "_vt": vt_cmp,
+                    "_has_ver": has_ver,
+                    "_enabled": enabled,
+                    "_unity_score": unity_score,
+                    "_kks": kks,
+                    "_shader_count": shader_count,
+                    "_pq": pq,
+                    "_score": score,
+                })
+
+            enriched.sort(key=lambda x: x["_score"], reverse=True)
+            keeper = enriched[0]
+            runner_up = enriched[1]
+            reason = _explain_shader_winner(keeper, runner_up)
+            key_label = ", ".join(shared_names[:3])
+            if len(shared_names) > 3:
+                key_label += f" (+{len(shared_names) - 3})"
+            has_ver_diff = len({(x["_unity_score"], x.get("unity_version", ""), x["_vt"]) for x in enriched}) > 1
+
+            groups.append({
+                "key": key_label,
+                "kind": "shader_conflict",
+                "keep": keeper["path"],
+                "default_enabled": True,
+                "suspect_different_mod": False,
+                "low_overlap": False,
+                "has_version_diff": has_ver_diff,
+                "shared_shaders": shared_names,
+                "recommend_reason": reason,
+                "items": [
+                    {
+                        "path": it["path"],
+                        "name": it["name"],
+                        "guid": it.get("guid", ""),
+                        "version": it["version"],
+                        "unity_version": it.get("unity_version", ""),
+                        "shader_count": it["_shader_count"],
+                        "size": it["size"],
+                        "valid": it["_q"]["valid"],
+                        "format": ("STORE" if it["_q"]["is_store"] else "DEFLATE") if it["_q"]["entry_count"] else "",
+                        "zip_date": it["_q"]["zip_date"],
+                        "entry_count": it["_q"]["entry_count"],
+                        "game": it.get("game", ""),
+                        "kks_compat": it["_unity_score"] >= 2 or it["_kks"] == 2,
+                        "recommended_keep": it["path"] == keeper["path"],
+                        "recommend_reason": reason if it["path"] == keeper["path"] else "",
+                    }
+                    for it in enriched
+                ],
+            })
+
+        groups.sort(key=lambda g: g["key"].lower())
+        return {"scope": scope, "strategy": strategy, "groups": groups, "group_count": len(groups)}
 
     if strategy == "guid_conflict":
         if scope != "mods":

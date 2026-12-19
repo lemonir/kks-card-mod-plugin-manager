@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/pywebview-Desktop_UI-222222?style=flat-square&logo=windows&logoColor=white" alt="pywebview" />
   <img src="https://img.shields.io/badge/i18n-简中%20%7C%20繁中%20%7C%20EN%20%7C%20日本語-A63D2B?style=flat-square" alt="4 Languages" />
   <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml"><img src="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.1-blue?style=flat-square" alt="Release v2.2.1" /></a>
+  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.3.0-blue?style=flat-square" alt="Release v2.3.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -22,17 +22,18 @@
    - 支持混合拖拽或选择 `.zip` / `.7z` / `.rar`（含嵌套压缩包，自动展开）、散落卡片、`.zipmod` / `.zipmod.xltd` 与 **BepInEx 插件（`.dll` 或含 `BepInEx/` 结构的压缩包）**，并支持 **从 GitHub 仓库/Release 直接拉取插件包预览入库**。
    - 自动还原 `cp437 -> gbk` / `Shift-JIS` 压缩包中文与日文文件名，内置 Zip-Slip 路径穿越防护。
    - 自动按女卡 / 男卡 / 服装卡 / 场景卡 / Zipmod / BepInEx 插件分流，支持作者名别名归一化与日文假名 ↔ 罗马音等价对齐，插件支持预览期编辑目标路径与 GitHub 仓库地址（入库同步绑定）。
-   - 预览阶段即计算 **完全重复（跳过）**、**同 GUID 版本冲突（先备份隔离旧版再升级）**、**插件防降级保护** 与 **同名不同 GUID（自动编号入库）**。
+   - 预览阶段即计算 **完全重复（跳过）**、**同 GUID 版本冲突（先备份隔离旧版再升级）**、**MaterialEditor 着色器同名冲突软拦截**、**插件防降级保护** 与 **同名不同 GUID（自动编号入库）**。
 
 2. **卡片与依赖画廊（02 Gallery）**
    - 基于 SQLite WAL + 复合覆盖索引与版本守卫缓存的高速增量索引，实测万级 Zipmod 与数千张卡片的筛选/缺失排序仅需数毫秒，配合 WebP/JPEG 轻量网格缩略图缓存（`ETag`/`304`），8 GB 内存与核显笔记本也能流畅翻页。
-   - 支持按女卡 / 男卡 / 服装卡 / 场景卡切换、关键词搜索、作者筛选与「仅看缺失 Mod」。
-   - 详情抽屉展示卡片依赖的 Mod GUID 状态，支持手动修改作者并可选**无损写回卡内 `marco.authordata`**。
+   - 支持按女卡 / 男卡 / 服装卡 / 场景卡切换、关键词搜索（服装卡同步匹配关联 Zipmod 名称）、作者筛选与「仅看缺失 Mod」。
+   - 详情抽屉展示卡片依赖的 Mod GUID 状态，支持手动修改作者并可选**无损写回卡内 `marco.authordata`**，也支持单卡文件名重命名与候选名快捷填充。
 
 3. **库内整理与去重（Organize & Dedup）**
    - 支持按作者目录一键整理卡片与 Zipmod。
    - **Sideloader 安全红线**：`zipmod` 同库整理强制锁定 `move`、禁止 `copy`，防止 Sideloader 加载重复 GUID 导致游戏异常。
-   - 提供 **内容 SHA-256 重复** 与 **同 GUID 版本冲突** 双模式去重，清理前全量备份并隔离到 `backup_root`，永不直接物理删除。
+   - 提供 **内容 SHA-256 重复**、**同 GUID 版本冲突** 与 **MaterialEditor 着色器冲突（`shader_conflict`）** 三模式去重，清理前全量备份并隔离到 `backup_root`，永不直接物理删除。
+   - 新增 **服装卡智能重命名**：按 `coordinate_dir` 真实磁盘子目录分组（根目录显示为 `(根目录)`），三级置信度推断（卡内真实名称 > 专属主套装 Mod 偏好中文名 > 混搭候选芯片手选），支持可选 `[作者]` 前缀、无损仅改文件名（不改 `.png` 内容）与一键撤销。
 
 4. **缺失 Mod 诊断与按需联网补齐（Missing Mods）**
    - 离线秒扫全库卡片依赖，标记缺失与被 KKS Sideloader 跳过的纯 KK 包。
@@ -72,9 +73,9 @@
 
 前往 [GitHub Releases](https://github.com/lemonir/kks-card-mod-plugin-manager/releases) 下载对应架构的便携压缩包：
 
-- `KKS-Studio-Desk-v2.2.1-win-x64-portable.zip`（绝大多数 64 位 Windows 电脑）
-- `KKS-Studio-Desk-v2.2.1-win-x86-portable.zip`（32 位 Windows 环境）
-- `KKS-Studio-Desk-v2.2.1-win-arm64-portable.zip`（Windows ARM64 笔记本）
+- `KKS-Studio-Desk-v2.3.0-win-x64-portable.zip`（绝大多数 64 位 Windows 电脑）
+- `KKS-Studio-Desk-v2.3.0-win-x86-portable.zip`（32 位 Windows 环境）
+- `KKS-Studio-Desk-v2.3.0-win-arm64-portable.zip`（Windows ARM64 笔记本）
 
 解压到**任意可写目录**（例如 `D:\KKS-Studio-Desk`，请勿放入只读的 `Program Files`），双击 `KKS-Studio-Desk.exe` 即可启动：
 - **彻底自包含、零外部残留**：`config.json`、`runtime/`、索引、日志、临时解包目录以及 `WEBVIEW2_USER_DATA_FOLDER` 全部留在程序目录内部，绝不往 `%LOCALAPPDATA%`、`%APPDATA%` 或 `%TEMP%` 写入额外文件；删除文件夹即可完全卸载。

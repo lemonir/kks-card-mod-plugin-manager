@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/pywebview-Desktop_UI-222222?style=flat-square&logo=windows&logoColor=white" alt="pywebview" />
   <img src="https://img.shields.io/badge/i18n-ZH--CN%20%7C%20ZH--TW%20%7C%20EN%20%7C%20JA-A63D2B?style=flat-square" alt="4 Languages" />
   <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml"><img src="https://github.com/lemonir/kks-card-mod-plugin-manager/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.2.1-blue?style=flat-square" alt="Release v2.2.1" /></a>
+  <a href="https://github.com/lemonir/kks-card-mod-plugin-manager/releases"><img src="https://img.shields.io/badge/Release-v2.3.0-blue?style=flat-square" alt="Release v2.3.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
 </p>
 
@@ -22,17 +22,18 @@ A lightweight, all-in-one desktop workbench for **Koikatsu Sunshine (KKS)**: **C
    - Drag-and-drop or browse mixed `.zip` / `.7z` / `.rar` archives (including nested archives), loose cards, `.zipmod` / `.zipmod.xltd`, and **BepInEx plugins (`.dll` or archives with `BepInEx/`)**, or **import plugins directly from GitHub repositories/releases**.
    - Restores `cp437 -> gbk` / `Shift-JIS` CJK filenames inside archives and blocks zip-slip path traversal.
    - Routes female/male character cards, coordinate cards, scene cards, zipmods, and BepInEx plugins automatically; normalizes author aliases and Japanese Kana ↔ Romaji equivalents, and binds plugin GitHub repo links on import.
-   - Previews **exact duplicates (skip)**, **same-GUID version conflicts (quarantine old before upgrading)**, **plugin anti-downgrade protection**, and **same-filename different-GUID collisions (auto-numbered)**.
+   - Previews **exact duplicates (skip)**, **same-GUID version conflicts (quarantine old before upgrading)**, **MaterialEditor shader-name conflict soft-intercepts**, **plugin anti-downgrade protection**, and **same-filename different-GUID collisions (auto-numbered)**.
 
 2. **Card & Dependency Gallery**
    - Fast SQLite WAL incremental indexer that only re-parses modified files across thousands of zipmods and cards.
-   - Filter by card type (female, male, coordinate, scene), keyword, author, or "missing mods only".
-   - Detail drawer shows per-card mod GUID status and lets you update the author with optional lossless writeback to `marco.authordata` inside the card.
+   - Filter by card type (female, male, coordinate, scene), keyword (coordinate search also matches linked zipmod names), author, or "missing mods only".
+   - Detail drawer shows per-card mod GUID status, supports updating the author with optional lossless writeback to `marco.authordata`, and provides single-card filename rename with quick-fill suggestions.
 
 3. **Library Organizer & Deduplication**
    - Organize cards and zipmods into author folders.
    - **Sideloader safety rule**: zipmod organization inside the same library is locked to `move` (never `copy`) to prevent duplicate GUIDs.
-   - Dual-mode deduplication (**content SHA-256** and **same-GUID conflict**); quarantined items are always backed up to `backup_root` rather than permanently deleted.
+   - Three-mode deduplication (**content SHA-256**, **same-GUID conflict**, and **MaterialEditor shader conflict**); quarantined items are always backed up to `backup_root` rather than permanently deleted.
+   - **Coordinate Smart Rename**: Groups coordinate cards by their real disk subdirectory under `coordinate_dir` (root shown as `(Root)`), infers names in 3 confidence tiers (embedded `coordinateName` > dedicated primary outfit zipmod with CJK preference > candidate chips for mix-and-match), supports an optional `[Author]` prefix, performs lossless filename-only renames (zero `.png` payload edits), and offers instant one-click undo.
 
 4. **Missing Mod Diagnostics & On-Demand Download**
    - Instant offline scan across character, coordinate, and optional scene cards, flagging missing GUIDs and KK-only mods skipped by KKS Sideloader.
@@ -72,9 +73,9 @@ A lightweight, all-in-one desktop workbench for **Koikatsu Sunshine (KKS)**: **C
 
 Download the portable `.zip` for your Windows architecture from [GitHub Releases](https://github.com/lemonir/kks-card-mod-plugin-manager/releases):
 
-- `KKS-Studio-Desk-v2.2.1-win-x64-portable.zip` (standard 64-bit Windows)
-- `KKS-Studio-Desk-v2.2.1-win-x86-portable.zip` (32-bit Windows)
-- `KKS-Studio-Desk-v2.2.1-win-arm64-portable.zip` (Windows ARM64 laptops)
+- `KKS-Studio-Desk-v2.3.0-win-x64-portable.zip` (standard 64-bit Windows)
+- `KKS-Studio-Desk-v2.3.0-win-x86-portable.zip` (32-bit Windows)
+- `KKS-Studio-Desk-v2.3.0-win-arm64-portable.zip` (Windows ARM64 laptops)
 
 Extract to any **writable folder** (e.g., `D:\KKS-Studio-Desk`; avoid read-only `Program Files`) and launch `KKS-Studio-Desk.exe`:
 - **100% self-contained, zero external litter**: `config.json`, `runtime/`, indexes, logs, temporary staging folders, and `WEBVIEW2_USER_DATA_FOLDER` stay strictly inside the extracted folder (zero writes to `%LOCALAPPDATA%`, `%APPDATA%`, or `%TEMP%`). Delete the folder to uninstall cleanly.

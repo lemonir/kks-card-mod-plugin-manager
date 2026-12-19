@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import backups, converter, diagnostics, importer, kk_compat, missing_mods, organizer, plugins
+from . import backups, converter, coord_renamer, diagnostics, importer, kk_compat, missing_mods, organizer, plugins
 from .config import (
     APP_DIR,
     CONFIG_PATH,
@@ -354,6 +354,25 @@ class DedupPreviewReq(BaseModel):
 class DedupApplyReq(BaseModel):
     scope: str
     quarantine_paths: list[str]
+
+
+class CoordRenamePreviewReq(BaseModel):
+    include_author: bool = False
+    only_generic: bool = True
+    folder: str = ""
+
+
+class CoordRenameApplyReq(BaseModel):
+    items: list[dict[str, str]]
+
+
+class CoordRenameUndoReq(BaseModel):
+    session_name: str
+
+
+class CardRenameReq(BaseModel):
+    path: str
+    new_name: str
 
 
 class ManualLinkAddReq(BaseModel):
@@ -953,6 +972,40 @@ def create_app(
 
         jid = jobs.start("隔离重复文件", task)
         return {"job_id": jid}
+
+    @app.post("/api/coord-rename/preview")
+    def coord_rename_preview(req: CoordRenamePreviewReq):
+        cfg = _get_cfg()
+        return coord_renamer.preview_coord_rename(
+            cfg,
+            index_db,
+            include_author=req.include_author,
+            only_generic=req.only_generic,
+            folder=req.folder,
+        )
+
+    @app.post("/api/coord-rename/apply")
+    def coord_rename_apply(req: CoordRenameApplyReq):
+        def task(progress):
+            cfg = _get_cfg()
+            res = coord_renamer.apply_coord_rename(req.items, cfg, index_db, progress_cb=progress)
+            res["stats"] = index_db.get_stats()
+            return res
+
+        jid = jobs.start("重命名服装卡", task)
+        return {"job_id": jid}
+
+    @app.post("/api/coord-rename/undo")
+    def coord_rename_undo(req: CoordRenameUndoReq):
+        cfg = _get_cfg()
+        res = coord_renamer.undo_coord_rename(req.session_name, cfg, index_db)
+        res["stats"] = index_db.get_stats()
+        return res
+
+    @app.post("/api/cards/rename")
+    def card_rename(req: CardRenameReq):
+        cfg = _get_cfg()
+        return coord_renamer.rename_single_card(req.path, req.new_name, cfg, index_db)
 
     # -------------------- 模块 4：缺失 Mod --------------------
 

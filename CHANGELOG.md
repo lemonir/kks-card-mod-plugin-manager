@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-20
+
+### Added
+- **MaterialEditor Shader Conflict Guard**: Upgraded the mods SQLite index schema to v3 (`mod_shaders` + `unity_version`) to extract shader names and Unity versions from `.zipmod` bundles; added soft-intercept warnings in Smart Import (`01`) when an incoming KK/legacy Unity shader zipmod collides by shader name with an installed KKS-native shader (e.g., `KKUTS*`); added a new **Shader Conflict (`shader_conflict`)** strategy in Organize & Dedup (`03`) with safe backup quarantine.
+- **Coordinate Card Smart Rename & Gallery Name Inference**: Added the `Organize → Coordinate Smart Rename` tab grouping coordinate cards by their real disk subdirectory under `coordinate_dir` (root `.` shown as `(Root)`), with 3-tier confidence naming (embedded `coordinateName` > dedicated primary outfit zipmod with CJK preference > candidate chips and inline editing for mix-and-match cards), optional `[Author]` prefix toggle, lossless filename-only renaming (zero `.png` payload mutation) with DB rollback on failure, and instant one-click undo. Enhanced Gallery (`02`) to display inferred outfit names for generic `KKCoordeF_*` cards, search linked zipmod names, and rename individual cards from the detail drawer.
+
 ## [2.2.1] - 2026-12-19
 
 ### Fixed

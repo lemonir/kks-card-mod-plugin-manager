@@ -538,6 +538,7 @@ def preview_import(
 
         items: list[dict[str, Any]] = []
         seen_batch_guids: dict[str, str] = {}
+        seen_batch_shaders: dict[str, dict[str, str]] = {}
         seen_batch_shas: dict[str, str] = {}
 
         for pr in pre_results:
@@ -791,9 +792,93 @@ def preview_import(
                                 except OSError:
                                     continue
 
+                incoming_shaders: list[str] = zinfo.get("shaders") or []
+                incoming_unity = (zinfo.get("unity_version") or "").strip()
+                if status == "import" and incoming_shaders:
+                    db_shader_hits = db.lookup_mods_by_shaders(incoming_shaders, exclude_guid_lower=gl)
+                    colliding_shaders: list[str] = []
+                    seen_col_lower: set[str] = set()
+                    existing_mods_map: dict[str, dict[str, str]] = {}
+                    in_batch_map: dict[str, dict[str, str]] = {}
+                    for sname in incoming_shaders:
+                        sl = sname.strip().lower()
+                        if not sl:
+                            continue
+                        hit_list = db_shader_hits.get(sl) or []
+                        batch_hit = seen_batch_shaders.get(sl)
+                        if batch_hit and (not gl or batch_hit.get("guid_lower") != gl):
+                            in_batch_map.setdefault(
+                                batch_hit["name"],
+                                {
+                                    "name": batch_hit["name"],
+                                    "guid": batch_hit.get("guid", ""),
+                                    "unity_version": batch_hit.get("unity_version", ""),
+                                    "in_batch": "1",
+                                },
+                            )
+                            if sl not in seen_col_lower:
+                                seen_col_lower.add(sl)
+                                colliding_shaders.append(sname)
+                        if hit_list:
+                            if sl not in seen_col_lower:
+                                seen_col_lower.add(sl)
+                                colliding_shaders.append(sname)
+                            for hm in hit_list:
+                                existing_mods_map.setdefault(
+                                    hm["path"],
+                                    {
+                                        "path": hm["path"],
+                                        "name": hm["name"],
+                                        "guid": hm.get("guid", ""),
+                                        "version": hm.get("version", ""),
+                                        "unity_version": hm.get("unity_version", ""),
+                                    },
+                                )
+                    if colliding_shaders:
+                        status = "shader_conflict"
+                        selected = False
+                        existing_mods = list(existing_mods_map.values())
+                        in_batch_mods = list(in_batch_map.values())
+                        all_targets = existing_mods + in_batch_mods
+                        first_t = all_targets[0]
+                        sample_s = ", ".join(colliding_shaders[:3])
+                        if len(colliding_shaders) > 3:
+                            sample_s += f" 等 {len(colliding_shaders)} 个"
+                        target_label = first_t["name"]
+                        if first_t.get("guid"):
+                            target_label += f" (GUID: {first_t['guid']})"
+                        ver_warn = ""
+                        has_kks_target = any(
+                            str(t.get("unity_version", "")).startswith("2019.")
+                            or "exclusive kks" in str(t.get("path", "")).lower()
+                            for t in all_targets
+                        )
+                        if incoming_unity.startswith("5.") and has_kks_target:
+                            ver_warn = f"（旧版 Unity {incoming_unity} 着色器会覆盖销毁 KKS 原生着色器，强烈建议跳过）"
+                        elif incoming_unity and first_t.get("unity_version") and incoming_unity != first_t.get("unity_version"):
+                            ver_warn = f"（Unity 版本差异：{incoming_unity} vs {first_t['unity_version']}）"
+                        reason = f"同名着色器冲突：{sample_s} → 与 {target_label} 撞车{ver_warn}"
+                        conflict_info = {
+                            "type": "shader_conflict",
+                            "colliding_shaders": colliding_shaders,
+                            "incoming_unity": incoming_unity,
+                            "existing_mods": existing_mods,
+                            "in_batch": in_batch_mods,
+                        }
+
                 if status == "import":
                     if gl:
                         seen_batch_guids[gl] = target_filename
+                    if incoming_shaders:
+                        for sname in incoming_shaders:
+                            sl = sname.strip().lower()
+                            if sl and sl not in seen_batch_shaders:
+                                seen_batch_shaders[sl] = {
+                                    "name": target_filename,
+                                    "guid": guid,
+                                    "guid_lower": gl,
+                                    "unity_version": incoming_unity,
+                                }
                     dst_probe = _target_root_for_kind("zipmod", cfg) / zinfo["folder_name"] / target_filename
                     if dst_probe.exists():
                         reason += "（目标同名不同 GUID，将自动加序号）"
@@ -821,6 +906,8 @@ def preview_import(
                     "guid": guid,
                     "guid_lower": gl,
                     "version": ver,
+                    "shaders": incoming_shaders,
+                    "unity_version": incoming_unity,
                     "conflict": conflict_info,
                     "mod_count": 0,
                     "missing_mods": [],
@@ -928,6 +1015,7 @@ def preview_import(
             "scene": sum(1 for it in items if it["kind"] == "scene"),
             "plugin": sum(1 for it in items if it["kind"] == "plugin"),
             "conflicts": sum(1 for it in items if it["status"] == "version_conflict"),
+            "shader_conflicts": sum(1 for it in items if it["status"] == "shader_conflict"),
             "duplicates": sum(1 for it in items if it["status"] in ("duplicate", "dup_in_batch")),
             "errors": sum(1 for it in items if it["status"] == "error"),
             "skipped": len(skipped),

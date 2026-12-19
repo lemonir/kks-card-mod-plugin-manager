@@ -36,6 +36,7 @@ function getStatusBadge(st) {
     duplicate: "b-muted",
     dup_in_batch: "b-muted",
     version_conflict: "b-amber",
+    shader_conflict: "b-red",
     error: "b-red",
   };
   const key = `import.st_${st}`;
@@ -369,6 +370,15 @@ function renderImportRow(it) {
     : "";
   const conflictNote = it.is_downgrade
     ? `<div class="item-sub" style="color:var(--st-amber)">${icon("warning", "ico-sm")} ${escHtml(t("import.downgrade_warn", { oldVer: it.existing_version || "?", newVer: it.version || "?" }))}</div>`
+    : (it.status === "shader_conflict" && it.conflict)
+      ? (() => {
+          const cols = it.conflict.colliding_shaders || [];
+          const sample = cols.slice(0, 5).join(", ") + (cols.length > 5 ? ` (+${cols.length - 5})` : "");
+          const target = (it.conflict.existing_mods || [])[0] || (it.conflict.in_batch || [])[0] || {};
+          const targetStr = target.path || target.name || t("common.unknown");
+          const unityStr = `${it.conflict.incoming_unity || "?"} vs ${target.unity_version || "?"}`;
+          return `<div class="item-sub" style="color:var(--st-red)">${icon("warning", "ico-sm")} ${escHtml(t("import.shader_conflict_note", { shaders: sample, target: targetStr, unity: unityStr }))}</div>`;
+        })()
     : it.conflict
       ? `<div class="item-sub" style="color:var(--st-amber)">${escHtml(t("import.conflict_note", { oldVer: it.conflict.existing_version || "?", oldPath: it.conflict.existing_path, newVer: it.conflict.new_version || "?" }))}</div>`
       : (isPlugin && it.will_replace
@@ -428,7 +438,7 @@ function renderImportRow(it) {
   `;
 
   return `
-    <div class="import-row ${isPlugin ? "is-plugin" : ""} ${it.status === "version_conflict" ? "is-conflict" : ""} ${it.status === "error" ? "is-error" : ""}">
+    <div class="import-row ${isPlugin ? "is-plugin" : ""} ${it.status === "version_conflict" || it.status === "shader_conflict" ? "is-conflict" : ""} ${it.status === "error" ? "is-error" : ""}">
       <input type="checkbox" class="imp-chk" data-id="${it.id}" ${it.selected ? "checked" : ""} ${it.status === "error" ? "disabled" : ""} aria-label="${escHtml(it.display_name || it.name)}" />
       ${thumbHtml}
       <div style="min-width:0">
@@ -619,7 +629,7 @@ export function renderImportView(container) {
         ${s.zipmod ? `<button class="ed-tab ${filterKind === "zipmod" ? "active" : ""}" data-fk="zipmod" type="button">${escHtml(t("kind.zipmod"))} (${s.zipmod})</button>` : ""}
         ${s.plugin ? `<button class="ed-tab ${filterKind === "plugin" ? "active" : ""}" data-fk="plugin" type="button">${escHtml(t("kind.plugin"))} (${s.plugin})</button>` : ""}
         <span style="margin-left:auto"></span>
-        ${s.conflicts ? `<button class="pill ${filterStatus === "conflict" ? "active" : ""}" data-fs="conflict" type="button">${icon("warning", "ico-sm")} ${escHtml(t("import.filter_conflict", { count: s.conflicts }))}</button>` : ""}
+        ${(s.conflicts || s.shader_conflicts) ? `<button class="pill ${filterStatus === "conflict" ? "active" : ""}" data-fs="conflict" type="button">${icon("warning", "ico-sm")} ${escHtml(t("import.filter_conflict", { count: (s.conflicts || 0) + (s.shader_conflicts || 0) }))}</button>` : ""}
         <button class="pill ${filterStatus === "dup" ? "active" : ""}" data-fs="dup" type="button">${escHtml(t("import.filter_dup", { count: s.duplicates }))}</button>
       </div>
 
@@ -665,7 +675,7 @@ export function renderImportView(container) {
       if (filterKind !== "all" && it.kind !== filterKind) return false;
       if (filterOrigin !== "all" && (it.origin_group || "local_files") !== filterOrigin) return false;
       if (onlySelected && !it.selected) return false;
-      if (filterStatus === "conflict" && it.status !== "version_conflict") return false;
+      if (filterStatus === "conflict" && !["version_conflict", "shader_conflict"].includes(it.status)) return false;
       if (filterStatus === "dup" && !["duplicate", "dup_in_batch"].includes(it.status)) return false;
       if (ql) {
         const hay = `${it.name} ${it.display_name || ""} ${it.author || ""} ${it.folder || ""} ${it.plugin_rel_path || ""} ${it.repo_url || ""} ${it.repo_slug || ""} ${it.guid || ""} ${it.origin || ""} ${it.origin_label || ""} ${it.rel_path || ""} ${it.reason || ""}`.toLowerCase();
